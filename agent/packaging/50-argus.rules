@@ -1,0 +1,18 @@
+// Lets the Argus agent put this PC to sleep, restart it and power it off.
+// The "multiple-sessions" ones are for when someone is logged in at the PC.
+//
+// Left out on purpose: the "ignore-inhibit" actions. If something asked the PC
+// to stay on, such as a system update, the agent can't override it.
+polkit.addRule(function(action, subject) {
+    var allowed = [
+        "org.freedesktop.login1.suspend",
+        "org.freedesktop.login1.suspend-multiple-sessions",
+        "org.freedesktop.login1.reboot",
+        "org.freedesktop.login1.reboot-multiple-sessions",
+        "org.freedesktop.login1.power-off",
+        "org.freedesktop.login1.power-off-multiple-sessions"
+    ];
+    if (subject.user === "argus" && allowed.indexOf(action.id) !== -1) {
+        return polkit.Result.YES;
+    }
+});

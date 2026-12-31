@@ -6,6 +6,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
+use crate::power::Action;
+
 #[derive(Debug, Deserialize)]
 // A misspelled setting is an error, not something to ignore silently.
 #[serde(deny_unknown_fields)]
@@ -14,6 +16,9 @@ pub struct Config {
     pub listen: SocketAddr,
     /// The only addresses that get an answer. An empty list means nobody does.
     pub allowed: Vec<IpAddr>,
+    /// What a paired Remote may do. Nothing, unless it's listed.
+    #[serde(default)]
+    pub power: Vec<Action>,
 }
 
 impl Config {
@@ -31,6 +36,18 @@ mod tests {
     fn reads_the_example_file() {
         let config: Config = toml::from_str(include_str!("../packaging/agent.toml")).unwrap();
         assert_eq!(config.listen.port(), 9180);
+        assert!(config.power.is_empty());
+    }
+
+    #[test]
+    fn reads_the_power_actions() {
+        let text = r#"
+            listen = "0.0.0.0:9180"
+            allowed = []
+            power = ["sleep", "restart", "power-off"]
+        "#;
+        let config: Config = toml::from_str(text).unwrap();
+        assert_eq!(config.power, [Action::Sleep, Action::Restart, Action::PowerOff]);
     }
 
     #[test]

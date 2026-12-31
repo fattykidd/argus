@@ -2,20 +2,21 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_server::Handle;
 use axum_server::tls_rustls::RustlsConfig;
 use tracing::{info, warn};
 
 use crate::config::Config;
+use crate::power::{self, Action, Confirmation, Press};
 use crate::secrets::Secrets;
 use crate::system::{self, Status};
 
@@ -24,27 +25,42 @@ struct Guard {
     secrets: Secrets,
 }
 
+struct Power {
+    allowed: Vec<Action>,
+    confirmation: Confirmation,
+}
+
 pub async fn serve(config: Config, secrets: Secrets) -> Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let tls = RustlsConfig::from_pem_file(&secrets.certificate, &secrets.key).await?;
-    let app = router(config.allowed, secrets);
+    let listen = config.listen;
+    let app = router(config, secrets);
 
     let handle = Handle::new();
     tokio::spawn(stop_on_signal(handle.clone()));
 
-    info!("listening on {}", config.listen);
-    axum_server::bind_rustls(config.listen, tls)
+    info!("listening on {listen}");
+    axum_server::bind_rustls(listen, tls)
         .handle(handle)
         .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .await?;
     Ok(())
 }
 
-fn router(allowed: Vec<IpAddr>, secrets: Secrets) -> Router {
-    let guard = Arc::new(Guard { allowed, secrets });
+fn router(config: Config, secrets: Secrets) -> Router {
+    let guard = Arc::new(Guard {
+        allowed: config.allowed,
+        secrets,
+    });
+    let power = Arc::new(Power {
+        allowed: config.power,
+        confirmation: Confirmation::default(),
+    });
     // Every address goes through the guard, also ones that don't exist.
     Router::new()
         .route("/v1/status", get(status))
+        .route("/v1/power/{action}", post(press_power))
+        .with_state(power)
         .fallback(async || StatusCode::NOT_FOUND)
         .layer(middleware::from_fn_with_state(guard, check_caller))
 }
@@ -80,6 +96,28 @@ async fn status() -> Result<Json<Status>, StatusCode> {
     })
 }
 
+/// One press of sleep, restart or power off.
+async fn press_power(
+    State(power): State<Arc<Power>>,
+    ConnectInfo(caller): ConnectInfo<SocketAddr>,
+    Path(action): Path<Action>,
+) -> Result<Json<Press>, StatusCode> {
+    let address = caller.ip().to_canonical();
+    if !power.allowed.contains(&action) {
+        warn!("refused {address}: {action:?} is not turned on in the settings");
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let press = power.confirmation.press(action, Instant::now());
+    info!("{address} pressed {action:?}: {press:?}");
+    if press == Press::Accepted {
+        power::carry_out(action).await.map_err(|error| {
+            warn!("{action:?} failed: {error:#}");
+            StatusCode::BAD_GATEWAY
+        })?;
+    }
+    Ok(Json(press))
+}
+
 async fn stop_on_signal(handle: Handle<SocketAddr>) {
     use tokio::signal::unix::{SignalKind, signal};
     let Ok(mut stop) = signal(SignalKind::terminate()) else {
@@ -104,20 +142,33 @@ mod tests {
     const REMOTE: [u8; 4] = [192, 168, 50, 20];
 
     async fn ask(caller: [u8; 4], path: &str, right_token: bool) -> (StatusCode, String) {
-        let name = format!("server-{}-{}-{right_token}", caller[3], path.len());
+        send("GET", caller, path, right_token).await
+    }
+
+    /// Only restart is turned on, and one press of that does nothing yet.
+    async fn send(method: &str, caller: [u8; 4], path: &str, right_token: bool) -> (StatusCode, String) {
+        let name = format!(
+            "server-{method}-{}-{}-{right_token}",
+            caller[3],
+            path.replace('/', "-")
+        );
         let (secrets, token) = crate::secrets::tests::temporary(&name);
         let token = if right_token { token } else { "wrong".to_owned() };
-        let mut request = Request::get(path)
+        let config = Config {
+            listen: ([127, 0, 0, 1], 0).into(),
+            allowed: vec![REMOTE.into()],
+            power: vec![Action::Restart],
+        };
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::empty())
             .unwrap();
         request
             .extensions_mut()
             .insert(ConnectInfo(SocketAddr::from((caller, 5000))));
-        let response = router(vec![REMOTE.into()], secrets)
-            .oneshot(request)
-            .await
-            .unwrap();
+        let response = router(config, secrets).oneshot(request).await.unwrap();
         let status = response.status();
         let body = response.into_body().collect().await.unwrap().to_bytes();
         (status, String::from_utf8(body.to_vec()).unwrap())
@@ -151,5 +202,33 @@ mod tests {
             StatusCode::UNAUTHORIZED
         );
         assert_eq!(ask(REMOTE, "/v1/nothing", true).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn the_first_press_of_restart_asks_for_another() {
+        let (code, body) = send("POST", REMOTE, "/v1/power/restart", true).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body, r#"{"result":"press-again","within_seconds":5}"#);
+    }
+
+    #[tokio::test]
+    async fn power_is_refused_when_not_allowed() {
+        assert_eq!(
+            send("POST", REMOTE, "/v1/power/power-off", true).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send("POST", REMOTE, "/v1/power/restart", false).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            send("POST", REMOTE, "/v1/power/explode", true).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        // Opening the address in a browser must never do anything
+        assert_eq!(
+            send("GET", REMOTE, "/v1/power/restart", true).await.0,
+            StatusCode::METHOD_NOT_ALLOWED
+        );
     }
 }

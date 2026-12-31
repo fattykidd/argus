@@ -5,7 +5,16 @@ Check on and control Linux PCs from an Unfolded Circle Remote.
 - **Agent** (`agent/`): runs on each PC and answers the Remote.
 - **Driver**: runs on the Remote. Not written yet.
 
-The agent can only do one thing so far: say that the PC is on, and for how long.
+What the agent can do so far:
+
+| Request | What it does |
+|---|---|
+| `GET /v1/status` | Says the PC is on, and for how long |
+| `POST /v1/power/sleep` | Puts it to sleep |
+| `POST /v1/power/restart` | Restarts it, on the second press within 5 seconds |
+| `POST /v1/power/power-off` | Turns it off, on the second press within 5 seconds |
+
+The power actions are off until you list them in `/etc/argus/agent.toml`.
 
 ## Security
 
@@ -13,7 +22,8 @@ The agent can only do one thing so far: say that the PC is on, and for how long.
 - Every request needs the secret token. The agent keeps only a hash of it.
 - Only the addresses in `/etc/argus/agent.toml` get an answer.
 - The agent runs as its own user, without root, and can't write outside its own folder.
-- Refused requests are logged: `journalctl -u argus-agent`.
+- A rule for polkit lets that user sleep, restart and power off the PC, and nothing else. It can't override something that asked the PC to stay on, such as a system update.
+- Every power press and every refused request is logged: `journalctl -u argus-agent`.
 
 Don't make the agent reachable from the internet.
 

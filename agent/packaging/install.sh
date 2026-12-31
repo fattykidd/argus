@@ -17,6 +17,8 @@ install -d -m 755 /etc/argus
 install -d -m 700 -o argus -g argus /var/lib/argus
 [ -e /etc/argus/agent.toml ] || install -m 644 "$here/agent.toml" /etc/argus/agent.toml
 install -m 644 "$here/argus-agent.service" /etc/systemd/system/argus-agent.service
+install -d -m 755 /etc/polkit-1/rules.d
+install -m 644 "$here/50-argus.rules" /etc/polkit-1/rules.d/50-argus.rules
 
 # Only the first time: an update keeps the token
 [ -e /var/lib/argus/token.sha256 ] || runuser -u argus -- /usr/local/bin/argus-agent setup

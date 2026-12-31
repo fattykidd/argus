@@ -4,6 +4,7 @@
 //! `argus-agent run` starts the server; systemd does this for you.
 
 mod config;
+mod power;
 mod secrets;
 mod server;
 mod system;
