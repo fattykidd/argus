@@ -148,18 +148,26 @@ impl Screen {
                 (PhysicalButton::DpadLeft, "KEY_LEFT"),
                 (PhysicalButton::DpadRight, "KEY_RIGHT"),
                 (PhysicalButton::DpadMiddle, "KEY_ENTER"),
-                (PhysicalButton::Back, "KEY_ESCAPE"),
             ] {
                 self.buttons.push(ButtonMapping::new(button).short_press(command));
             }
         }
+        if can_press {
+            // Held, it's always Escape: to close a menu in Files, for example.
+            self.buttons.push(
+                ButtonMapping::new(PhysicalButton::Back)
+                    .short_press("KEY_BACK")
+                    .long_press("KEY_ESCAPE"),
+            );
+        }
         let next = Key::new("WINDOW_NEXT", "Next window", Action::Window("next"));
         let previous = Key::new("WINDOW_PREVIOUS", "Previous window", Action::Window("previous"));
-        let close = Key::new("WINDOW_CLOSE", "Close window", Action::Close);
+        let close = Key::new("WINDOW_CLOSE", "Close", Action::Close);
         page = self.row(page, y, vec![(previous, 3), (next, 3)]);
         page = if can_press {
             let escape = key("ESCAPE", "Escape", "escape");
-            self.row(page, y + 1, vec![(escape, 3), (close, 3)])
+            let back = key("BACK", "Back", "back");
+            self.row(page, y + 1, vec![(back, 2), (escape, 2), (close, 2)])
         } else {
             self.row(page, y + 1, vec![(close, 6)])
         };
@@ -453,8 +461,8 @@ mod tests {
     fn has_only_the_pages_that_are_allowed() {
         for (can_press, can_type, pages, keys, buttons) in [
             (false, false, 3, 17, 2),
-            (true, false, 3, 25, 8),
-            (true, true, 5, 74, 8),
+            (true, false, 3, 26, 8),
+            (true, true, 5, 75, 8),
         ] {
             let screen = Screen::new(&pc(can_press, can_type));
             assert_eq!(

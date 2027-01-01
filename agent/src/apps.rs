@@ -118,6 +118,10 @@ pub enum Key {
     Right,
     Enter,
     Escape,
+    /// Whatever "back" means in the app in front
+    Back,
+    ParentFolder,
+    PreviousPage,
     Backspace,
     NextField,
     PreviousField,
@@ -133,6 +137,9 @@ impl Key {
             Self::Right => "right",
             Self::Enter => "enter",
             Self::Escape => "escape",
+            Self::Back => "back",
+            Self::ParentFolder => "parent-folder",
+            Self::PreviousPage => "previous-page",
             Self::Backspace => "backspace",
             Self::NextField => "next-field",
             Self::PreviousField => "previous-field",
@@ -287,19 +294,31 @@ pub struct Rules {
     pub keys: Vec<String>,
     /// The ones to type in.
     pub typing: Vec<String>,
+    /// What "back" is, where that isn't Escape.
+    pub back: BTreeMap<String, Key>,
 }
 
 impl Rules {
-    /// `terminals` are left out of everything with keys: whoever presses Up and Enter there runs a
+    /// Terminals are left out of everything with keys: whoever presses Up and Enter there runs a
     /// command.
-    pub fn new(apps: Apps, keys: bool, typing: &[String], terminals: &[String]) -> Self {
+    pub fn new(apps: Apps, keys: bool, typing: &[String], installed: &[Installed]) -> Self {
+        let is_terminal = |id: &String| installed.iter().any(|app| app.id == *id && app.is_terminal);
         let keys: Vec<String> = apps
             .keys()
-            .filter(|id| keys && !terminals.contains(id))
+            .filter(|id| keys && !is_terminal(id))
             .cloned()
             .collect();
         let typing = keys.iter().filter(|id| typing.contains(id)).cloned().collect();
-        Self { apps, keys, typing }
+        let back = installed
+            .iter()
+            .filter_map(|app| Some((app.id.clone(), app.back?)))
+            .collect();
+        Self {
+            apps,
+            keys,
+            typing,
+            back,
+        }
     }
 }
 
@@ -373,6 +392,13 @@ async fn window(State(helper): State<Arc<Helper>>, UrlPath(direction): UrlPath<D
 }
 
 async fn press(State(helper): State<Arc<Helper>>, UrlPath((key, times)): UrlPath<(Key, u8)>) -> StatusCode {
+    let key = match key {
+        Key::Back => {
+            let front = helper.shell.front().await;
+            helper.rules.back.get(&front).copied().unwrap_or(Key::Escape)
+        }
+        other => other,
+    };
     helper.control(&helper.rules.keys, Task::Press(key, times)).await
 }
 
@@ -412,6 +438,8 @@ pub struct Installed {
     pub is_terminal: bool,
     /// It has a terminal inside, as programming tools do.
     pub has_terminal: bool,
+    /// What "back" is in it, if that isn't Escape.
+    pub back: Option<Key>,
 }
 
 /// The apps in this person's menu, by name.
@@ -494,6 +522,13 @@ fn read_entry(id: String, text: &str) -> Option<Installed> {
         name: (*name).to_owned(),
         is_terminal: is_a("TerminalEmulator") || is("Terminal", "true"),
         has_terminal: is_a("IDE"),
+        back: if is_a("FileManager") {
+            Some(Key::ParentFolder)
+        } else if is_a("WebBrowser") {
+            Some(Key::PreviousPage)
+        } else {
+            None
+        },
     })
 }
 
@@ -557,9 +592,24 @@ pub mod tests {
         }
     }
 
+    fn installed_app(id: &str, is_terminal: bool, back: Option<Key>) -> Installed {
+        Installed {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            is_terminal,
+            has_terminal: false,
+            back,
+        }
+    }
+
     /// Typing is allowed in the game only.
     fn rules() -> Rules {
-        Rules::new(allowed(), true, &["My Game.desktop".to_owned()], &[])
+        Rules::new(
+            allowed(),
+            true,
+            &["My Game.desktop".to_owned()],
+            &[installed_app(FILES, false, Some(Key::ParentFolder))],
+        )
     }
 
     /// A helper on a pretend desktop.
@@ -621,9 +671,11 @@ pub mod tests {
             Outcome::OtherInFront
         );
         ask(Task::Window(Direction::Previous)).await;
+        ask(Task::Press(Key::Back, 1)).await;
 
         ask(Task::Open("My Game.desktop".to_owned())).await;
         assert_eq!(ask(Task::Type("é & 1".to_owned())).await, Outcome::Done);
+        ask(Task::Press(Key::Back, 1)).await;
         ask(Task::Close("My Game.desktop".to_owned())).await;
         assert!(
             ask_for(&socket, Task::Close("term.desktop".to_owned()))
@@ -637,8 +689,10 @@ pub mod tests {
                 "next-field in org.gnome.Nautilus.desktop",
                 "next-field in org.gnome.Nautilus.desktop",
                 "previous in org.gnome.Nautilus.desktop",
+                "parent-folder in org.gnome.Nautilus.desktop",
                 "My Game.desktop",
                 "'é & 1' in My Game.desktop",
+                "escape in My Game.desktop",
                 "close in My Game.desktop",
             ]
         );
@@ -648,7 +702,7 @@ pub mod tests {
     fn no_keys_in_a_terminal() {
         let game = "My Game.desktop".to_owned();
         let typing = [game.clone(), FILES.to_owned(), "unknown.desktop".to_owned()];
-        let rules = Rules::new(allowed(), true, &typing, std::slice::from_ref(&game));
+        let rules = Rules::new(allowed(), true, &typing, &[installed_app(&game, true, None)]);
         assert_eq!(
             (rules.keys, rules.typing),
             (vec![FILES.to_owned()], vec![FILES.to_owned()])
@@ -685,7 +739,14 @@ pub mod tests {
                 "#x\n[Desktop Entry]\nType=Application\nName={name}\nName[fr]=Autre\n{more}\n[Desktop Action new]\nName=New window\n"
             )
         };
-        write(system.join("firefox.desktop"), &app("Firefox", ""));
+        write(
+            system.join("firefox.desktop"),
+            &app("Firefox", "Categories=Network;WebBrowser;"),
+        );
+        write(
+            system.join("files.desktop"),
+            &app("Files", "Categories=Core;FileManager;"),
+        );
         write(
             system.join("code.desktop"),
             &app("Code", "Categories=Development;IDE;"),
@@ -710,17 +771,25 @@ pub mod tests {
                     app.name.as_str(),
                     app.is_terminal,
                     app.has_terminal,
+                    app.back,
                 )
             })
             .collect();
         assert_eq!(
             short,
             [
-                ("My Tool.desktop", "a tool", false, false),
-                ("code.desktop", "Code", false, true),
-                ("firefox.desktop", "Firefox", false, false),
-                ("kde-kate.desktop", "Kate", false, false),
-                ("term.desktop", "Term", true, false),
+                ("My Tool.desktop", "a tool", false, false, None),
+                ("code.desktop", "Code", false, true, None),
+                ("files.desktop", "Files", false, false, Some(Key::ParentFolder)),
+                (
+                    "firefox.desktop",
+                    "Firefox",
+                    false,
+                    false,
+                    Some(Key::PreviousPage)
+                ),
+                ("kde-kate.desktop", "Kate", false, false, None),
+                ("term.desktop", "Term", true, false, None),
             ]
         );
     }

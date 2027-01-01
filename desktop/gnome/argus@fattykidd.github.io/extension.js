@@ -50,7 +50,7 @@ const INTERFACE = `
   </interface>
 </node>`;
 
-// Every key there is. No other combinations with Ctrl, and none with Alt or Super.
+// Every key there is. No other combinations with Ctrl or Alt, and none with Super.
 const KEYS = {
     'up': [Clutter.KEY_Up],
     'down': [Clutter.KEY_Down],
@@ -58,6 +58,8 @@ const KEYS = {
     'right': [Clutter.KEY_Right],
     'enter': [Clutter.KEY_Return],
     'escape': [Clutter.KEY_Escape],
+    'parent-folder': [Clutter.KEY_Alt_L, Clutter.KEY_Up],
+    'previous-page': [Clutter.KEY_Alt_L, Clutter.KEY_Left],
     'backspace': [Clutter.KEY_BackSpace],
     'next-field': [Clutter.KEY_Tab],
     'previous-field': [Clutter.KEY_Shift_L, Clutter.KEY_Tab],

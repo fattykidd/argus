@@ -620,6 +620,7 @@ mod tests {
             name: id.to_owned(),
             is_terminal,
             has_terminal,
+            back: None,
         };
         let installed = [
             app("code", false, true),

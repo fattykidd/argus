@@ -86,11 +86,7 @@ async fn run_apps() -> Result<()> {
     let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     let shell = Shell::find(&desktops).await?;
     let home = std::env::var("HOME").context("nobody's home")?;
-    let terminals: Vec<String> = apps::installed(Path::new(&home))
-        .into_iter()
-        .filter(|app| app.is_terminal)
-        .map(|app| app.id)
-        .collect();
-    let rules = Rules::new(config.apps, config.keys, &config.typing, &terminals);
+    let installed = apps::installed(Path::new(&home));
+    let rules = Rules::new(config.apps, config.keys, &config.typing, &installed);
     apps::serve(Path::new(apps::SOCKET), rules, shell).await
 }

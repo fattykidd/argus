@@ -24,7 +24,7 @@ What the agent can do so far:
 | `POST /v1/apps/{id}/open` | Opens one, or brings it to the front. In front already? Then its next window |
 | `POST /v1/desktop/windows/{next or previous}` | Goes to another window of the app in front |
 | `POST /v1/desktop/close` | Closes the window in front, on the second press within 5 seconds |
-| `POST /v1/desktop/keys/{key}` | Presses an arrow, Enter, Escape, Tab, Backspace or Find in the app in front |
+| `POST /v1/desktop/keys/{key}` | Presses an arrow, Enter, Escape, Back, Tab, Backspace or Find in the app in front |
 | `POST /v1/desktop/type` | Types a text in the app in front: `{"text": "hello"}` |
 
 Everything except the status is off until you allow it, with `sudo /usr/local/bin/argus-agent configure` on the PC.
@@ -116,7 +116,8 @@ work too:
 | Button on the Remote | On the PC |
 |---|---|
 | D-pad and OK | Arrow keys and Enter |
-| Back | Escape |
+| Back | The parent folder in a file manager, the previous page in a browser, and Escape elsewhere |
+| Back, held | Escape |
 | Channel up and down | Next and previous window |
 
 The Remote takes over that screen when you add it, and then it's yours to change. An app you pick later comes along as a
