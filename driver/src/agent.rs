@@ -3,7 +3,7 @@
 use std::error::Error as _;
 use std::time::Duration;
 
-use reqwest::{Client, Method, StatusCode};
+use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -74,6 +74,13 @@ pub struct Desktop {
     /// Whether someone is logged in, with the screen unlocked.
     pub is_ready: bool,
     pub apps: Vec<App>,
+    /// The app in front, if it's one of these.
+    pub front: Option<String>,
+    /// Whether the PC's settings allow pressing keys, and typing.
+    #[serde(default)]
+    pub can_press: bool,
+    #[serde(default)]
+    pub can_type: bool,
 }
 
 /// An app that the PC's settings allow.
@@ -124,6 +131,9 @@ pub enum AgentError {
     /// The screen is locked, or nobody is logged in.
     #[error("nobody is logged in")]
     NobodyThere,
+    /// Keys and the like only go to the allowed apps.
+    #[error("another app is in front")]
+    OtherInFront,
     #[error("the agent answered {0}")]
     Other(String),
 }
@@ -177,11 +187,37 @@ impl Agent {
     }
 
     /// Open an app, or bring it to the front.
-    pub async fn open(&self, app: &str) -> Result<(), AgentError> {
-        let _: Press = self
-            .ask(Method::POST, &format!("v1/apps/{}/open", encode(app)))
-            .await?;
-        Ok(())
+    pub async fn open(&self, app: &str) -> Result<Press, AgentError> {
+        self.ask(Method::POST, &format!("v1/apps/{}/open", encode(app)))
+            .await
+    }
+
+    /// Press a key in the app in front, a few times if its button is held.
+    pub async fn press_key(&self, key: &str, times: u32) -> Result<Press, AgentError> {
+        let times = times.clamp(1, 10);
+        self.ask(Method::POST, &format!("v1/desktop/keys/{key}/{times}"))
+            .await
+    }
+
+    /// Type a text in the app in front.
+    pub async fn type_text(&self, text: &str) -> Result<Press, AgentError> {
+        #[derive(Serialize)]
+        struct Typed<'a> {
+            text: &'a str,
+        }
+        let request = self.request(Method::POST, "v1/desktop/type");
+        answer(request.json(&Typed { text })).await
+    }
+
+    /// Go to the "next" or "previous" window of the app in front.
+    pub async fn other_window(&self, direction: &str) -> Result<Press, AgentError> {
+        self.ask(Method::POST, &format!("v1/desktop/windows/{direction}"))
+            .await
+    }
+
+    /// Close the window in front, on the second press.
+    pub async fn close_window(&self) -> Result<Press, AgentError> {
+        self.ask(Method::POST, "v1/desktop/close").await
     }
 
     /// Look for updates of the containers. The list says when that's done.
@@ -191,24 +227,27 @@ impl Agent {
     }
 
     async fn ask<T: DeserializeOwned>(&self, method: Method, path: &str) -> Result<T, AgentError> {
+        answer(self.request(method, path)).await
+    }
+
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
         let url = format!("https://{}/{path}", self.address);
-        let answer = self
-            .client
-            .request(method, url)
-            .bearer_auth(&self.token)
-            .send()
-            .await;
-        let answer = answer.map_err(|error| explain(&error))?;
-        match answer.status() {
-            StatusCode::OK => answer
-                .json()
-                .await
-                .map_err(|error| AgentError::Other(error.to_string())),
-            StatusCode::UNAUTHORIZED => Err(AgentError::WrongToken),
-            StatusCode::FORBIDDEN => Err(AgentError::NotAllowed),
-            StatusCode::CONFLICT => Err(AgentError::NobodyThere),
-            other => Err(AgentError::Other(other.to_string())),
-        }
+        self.client.request(method, url).bearer_auth(&self.token)
+    }
+}
+
+async fn answer<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, AgentError> {
+    let answer = request.send().await.map_err(|error| explain(&error))?;
+    match answer.status() {
+        StatusCode::OK => answer
+            .json()
+            .await
+            .map_err(|error| AgentError::Other(error.to_string())),
+        StatusCode::UNAUTHORIZED => Err(AgentError::WrongToken),
+        StatusCode::FORBIDDEN => Err(AgentError::NotAllowed),
+        StatusCode::CONFLICT => Err(AgentError::NobodyThere),
+        StatusCode::PRECONDITION_FAILED => Err(AgentError::OtherInFront),
+        other => Err(AgentError::Other(other.to_string())),
     }
 }
 

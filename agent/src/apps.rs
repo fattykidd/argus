@@ -2,7 +2,8 @@
 //!
 //! The agent has no place on anyone's desktop, so it can't open an app there. A helper that
 //! runs as the person who is logged in can. It only opens the apps in the settings, never with
-//! anything added to them, and only the agent can reach it.
+//! anything added to them. Keys only go to those apps too, and never to a terminal. Only the
+//! agent can reach it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,14 @@ pub struct Desktop {
     /// Whether someone is logged in, with the screen unlocked.
     pub is_ready: bool,
     pub apps: Vec<App>,
+    /// The app in front, if it's one of these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<String>,
+    /// Whether the settings allow pressing keys, and typing.
+    #[serde(default)]
+    pub can_press: bool,
+    #[serde(default)]
+    pub can_type: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
@@ -63,19 +72,92 @@ pub async fn ask_list(socket: &Path, allowed: &Apps) -> Desktop {
         _ => Desktop {
             is_ready: false,
             apps: list(allowed, None),
+            ..Desktop::default()
         },
     }
 }
 
-/// Ask the helper to open an app, or to bring it to the front. False if nobody is logged in.
-pub async fn ask_to_open(socket: &Path, id: &str) -> Result<bool> {
-    let path = format!("/apps/{}/open", http::encode(id));
-    let Ok((code, _)) = http::send_to_file(socket, Method::POST, &path).await else {
-        return Ok(false);
+/// Something to do on the desktop.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Task {
+    /// Open an app, or bring it to the front.
+    Open(String),
+    /// Press a key a few times.
+    Press(Key, u8),
+    Type(String),
+    /// Go to another window of the app in front.
+    Window(Direction),
+    /// Close the window in front, if it's of this app.
+    Close(String),
+}
+
+/// How that went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// The screen is locked, or nobody is logged in.
+    NobodyThere,
+    /// Something that isn't allowed is in front.
+    OtherInFront,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Direction {
+    Next,
+    Previous,
+}
+
+/// Every key there is. The extension knows them by the same names.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    Escape,
+    Backspace,
+    NextField,
+    PreviousField,
+    Find,
+}
+
+impl Key {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Up => "up",
+            Self::Down => "down",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Enter => "enter",
+            Self::Escape => "escape",
+            Self::Backspace => "backspace",
+            Self::NextField => "next-field",
+            Self::PreviousField => "previous-field",
+            Self::Find => "find",
+        }
+    }
+}
+
+/// Ask the helper to do something.
+pub async fn ask_for(socket: &Path, task: Task) -> Result<Outcome> {
+    let (path, text) = match task {
+        Task::Open(id) => (format!("/apps/{}/open", http::encode(&id)), String::new()),
+        Task::Press(key, times) => (format!("/keys/{}/{times}", key.name()), String::new()),
+        Task::Type(text) => ("/type".to_owned(), text),
+        Task::Window(Direction::Next) => ("/windows/next".to_owned(), String::new()),
+        Task::Window(Direction::Previous) => ("/windows/previous".to_owned(), String::new()),
+        Task::Close(id) => (format!("/apps/{}/close", http::encode(&id)), String::new()),
+    };
+    let Ok((code, _)) = http::send_text_to_file(socket, &path, text).await else {
+        return Ok(Outcome::NobodyThere);
     };
     match code {
-        StatusCode::OK => Ok(true),
-        StatusCode::SERVICE_UNAVAILABLE => Ok(false),
+        StatusCode::OK => Ok(Outcome::Done),
+        StatusCode::SERVICE_UNAVAILABLE => Ok(Outcome::NobodyThere),
+        StatusCode::CONFLICT => Ok(Outcome::OtherInFront),
         code => bail!("the apps helper answered {code}"),
     }
 }
@@ -96,7 +178,13 @@ pub enum Shell {
 )]
 trait Extension {
     fn running(&self) -> zbus::Result<Vec<String>>;
+    fn front(&self) -> zbus::Result<String>;
     fn open(&self, app: &str) -> zbus::Result<bool>;
+    // These do nothing, and say so, if none of `apps` is in front.
+    fn next_window(&self, apps: &[String], backwards: bool) -> zbus::Result<bool>;
+    fn close_window(&self, apps: &[String]) -> zbus::Result<bool>;
+    fn press(&self, apps: &[String], key: &str) -> zbus::Result<bool>;
+    fn r#type(&self, apps: &[String], text: &str) -> zbus::Result<bool>;
 }
 
 impl Shell {
@@ -119,6 +207,44 @@ impl Shell {
             Self::Gnome(session) => Ok(Some(ExtensionProxy::new(session).await?.running().await?)),
             Self::Basic => Ok(None),
         }
+    }
+
+    /// The app in front. Empty if this desktop doesn't say.
+    async fn front(&self) -> String {
+        match self {
+            // An extension from before 0.7 doesn't know this, until the next login.
+            Self::Gnome(session) => match ExtensionProxy::new(session).await {
+                Ok(extension) => extension.front().await.unwrap_or_default(),
+                Err(_) => String::new(),
+            },
+            Self::Basic => String::new(),
+        }
+    }
+
+    /// What goes to the app in front. False if that's none of `apps`.
+    async fn control(&self, apps: &[String], task: &Task) -> Result<bool> {
+        let Self::Gnome(session) = self else {
+            bail!("only GNOME can do this so far");
+        };
+        let extension = ExtensionProxy::new(session).await?;
+        Ok(match task {
+            Task::Open(id) => extension.open(id).await?,
+            Task::Press(key, times) => {
+                for _ in 0..*times {
+                    if !extension.press(apps, key.name()).await? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Task::Type(text) => extension.r#type(apps, text).await?,
+            Task::Window(direction) => {
+                extension
+                    .next_window(apps, *direction == Direction::Previous)
+                    .await?
+            }
+            Task::Close(id) => extension.close_window(std::slice::from_ref(id)).await?,
+        })
     }
 
     async fn open(&self, id: &str) -> Result<()> {
@@ -153,13 +279,37 @@ impl Shell {
     }
 }
 
+/// What the settings allow on the desktop.
+#[derive(Clone, Debug, Default)]
+pub struct Rules {
+    pub apps: Apps,
+    /// The ones to press keys in.
+    pub keys: Vec<String>,
+    /// The ones to type in.
+    pub typing: Vec<String>,
+}
+
+impl Rules {
+    /// `terminals` are left out of everything with keys: whoever presses Up and Enter there runs a
+    /// command.
+    pub fn new(apps: Apps, keys: bool, typing: &[String], terminals: &[String]) -> Self {
+        let keys: Vec<String> = apps
+            .keys()
+            .filter(|id| keys && !terminals.contains(id))
+            .cloned()
+            .collect();
+        let typing = keys.iter().filter(|id| typing.contains(id)).cloned().collect();
+        Self { apps, keys, typing }
+    }
+}
+
 struct Helper {
-    allowed: Apps,
+    rules: Rules,
     shell: Shell,
 }
 
 /// Run the helper, as the person who is logged in.
-pub async fn serve(socket: &Path, allowed: Apps, shell: Shell) -> Result<()> {
+pub async fn serve(socket: &Path, rules: Rules, shell: Shell) -> Result<()> {
     if socket.exists() {
         std::fs::remove_file(socket)?;
     }
@@ -167,7 +317,11 @@ pub async fn serve(socket: &Path, allowed: Apps, shell: Shell) -> Result<()> {
     let app = Router::new()
         .route("/apps", get(running))
         .route("/apps/{id}/open", post(open))
-        .with_state(Arc::new(Helper { allowed, shell }));
+        .route("/apps/{id}/close", post(close))
+        .route("/keys/{key}/{times}", post(press))
+        .route("/type", post(type_text))
+        .route("/windows/{direction}", post(window))
+        .with_state(Arc::new(Helper { rules, shell }));
     info!("ready");
     axum::serve(listener, app).await?;
     Ok(())
@@ -175,15 +329,20 @@ pub async fn serve(socket: &Path, allowed: Apps, shell: Shell) -> Result<()> {
 
 async fn running(State(helper): State<Arc<Helper>>) -> Json<Desktop> {
     let running = helper.shell.running().await;
+    let front = helper.shell.front().await;
     Json(Desktop {
         is_ready: running.is_ok(),
-        apps: list(&helper.allowed, running.ok().flatten().as_deref()),
+        apps: list(&helper.rules.apps, running.ok().flatten().as_deref()),
+        front: helper.rules.apps.contains_key(&front).then_some(front),
+        // The agent fills these in, also when there is no helper to ask.
+        can_press: false,
+        can_type: false,
     })
 }
 
 async fn open(State(helper): State<Arc<Helper>>, UrlPath(id): UrlPath<String>) -> StatusCode {
     // The agent checks this too. The helper doesn't take its word for it.
-    if !helper.allowed.contains_key(&id) {
+    if !helper.rules.apps.contains_key(&id) {
         warn!("refused to open {id:?}: not in the settings");
         return StatusCode::FORBIDDEN;
     }
@@ -203,8 +362,60 @@ async fn open(State(helper): State<Arc<Helper>>, UrlPath(id): UrlPath<String>) -
     }
 }
 
+async fn close(State(helper): State<Arc<Helper>>, UrlPath(id): UrlPath<String>) -> StatusCode {
+    let apps: Vec<String> = helper.rules.apps.keys().cloned().collect();
+    helper.control(&apps, Task::Close(id)).await
+}
+
+async fn window(State(helper): State<Arc<Helper>>, UrlPath(direction): UrlPath<Direction>) -> StatusCode {
+    let apps: Vec<String> = helper.rules.apps.keys().cloned().collect();
+    helper.control(&apps, Task::Window(direction)).await
+}
+
+async fn press(State(helper): State<Arc<Helper>>, UrlPath((key, times)): UrlPath<(Key, u8)>) -> StatusCode {
+    helper.control(&helper.rules.keys, Task::Press(key, times)).await
+}
+
+async fn type_text(State(helper): State<Arc<Helper>>, text: String) -> StatusCode {
+    helper.control(&helper.rules.typing, Task::Type(text)).await
+}
+
+impl Helper {
+    /// Do something in the app in front, if it's one of `apps`.
+    async fn control(&self, apps: &[String], task: Task) -> StatusCode {
+        if let Task::Close(id) = &task
+            && !apps.contains(id)
+        {
+            return StatusCode::FORBIDDEN;
+        }
+        if self.shell.running().await.is_err() {
+            return StatusCode::SERVICE_UNAVAILABLE;
+        }
+        match self.shell.control(apps, &task).await {
+            Ok(true) => StatusCode::OK,
+            Ok(false) => StatusCode::CONFLICT,
+            Err(error) => {
+                // Not what was typed: that's private.
+                warn!("can't control the app in front: {error:#}");
+                StatusCode::BAD_GATEWAY
+            }
+        }
+    }
+}
+
+/// An app in someone's menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Installed {
+    pub id: String,
+    pub name: String,
+    /// It runs commands, so nobody gets to press keys in it from afar.
+    pub is_terminal: bool,
+    /// It has a terminal inside, as programming tools do.
+    pub has_terminal: bool,
+}
+
 /// The apps in this person's menu, by name.
-pub fn installed(home: &Path) -> Vec<(String, String)> {
+pub fn installed(home: &Path) -> Vec<Installed> {
     let mut places: Vec<PathBuf> = vec![
         home.join(".local/share/applications"),
         home.join(".local/share/flatpak/exports/share/applications"),
@@ -221,22 +432,19 @@ pub fn installed(home: &Path) -> Vec<(String, String)> {
     installed_in(&places)
 }
 
-fn installed_in(places: &[PathBuf]) -> Vec<(String, String)> {
+fn installed_in(places: &[PathBuf]) -> Vec<Installed> {
     // The first place wins: that's how someone replaces or hides an app in their own menu.
     let mut found = BTreeMap::new();
     for place in places {
         for file in files_in(place, 2) {
             let Some(id) = id_of(place, &file) else { continue };
             if let Ok(text) = std::fs::read_to_string(&file) {
-                found.entry(id).or_insert_with(|| name_in_menu(&text));
+                found.entry(id.clone()).or_insert_with(|| read_entry(id, &text));
             }
         }
     }
-    let mut apps: Vec<(String, String)> = found
-        .into_iter()
-        .filter_map(|(id, name)| Some((id, name?)))
-        .collect();
-    apps.sort_by_key(|(_, name)| name.to_lowercase());
+    let mut apps: Vec<Installed> = found.into_values().flatten().collect();
+    apps.sort_by_key(|app| app.name.to_lowercase());
     apps
 }
 
@@ -263,9 +471,9 @@ fn id_of(place: &Path, file: &Path) -> Option<String> {
     (id.ends_with(".desktop") && !id.starts_with('-') && !id.contains(char::is_control)).then_some(id)
 }
 
-/// What the app is called, or `None` if it isn't shown in the menu.
-fn name_in_menu(text: &str) -> Option<String> {
-    let mut entry = text
+/// `None` if the app isn't shown in the menu.
+fn read_entry(id: String, text: &str) -> Option<Installed> {
+    let entry = text
         .lines()
         .map(str::trim)
         .skip_while(|line| *line != "[Desktop Entry]")
@@ -278,10 +486,15 @@ fn name_in_menu(text: &str) -> Option<String> {
     if !is("Type", "Application") || is("NoDisplay", "true") || is("Hidden", "true") {
         return None;
     }
-    entry
-        .remove("Name")
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
+    let name = entry.get("Name").filter(|name| !name.is_empty())?;
+    let categories = entry.get("Categories").copied().unwrap_or_default();
+    let is_a = |category| categories.split(';').any(|c| c == category);
+    Some(Installed {
+        id,
+        name: (*name).to_owned(),
+        is_terminal: is_a("TerminalEmulator") || is("Terminal", "true"),
+        has_terminal: is_a("IDE"),
+    })
 }
 
 #[cfg(test)]
@@ -300,31 +513,64 @@ pub mod tests {
         ])
     }
 
-    type Opened = Arc<Mutex<Vec<String>>>;
+    type Done = Arc<Mutex<Vec<String>>>;
 
-    /// Stands in for our GNOME extension.
-    struct FakeExtension(Opened);
+    /// Stands in for our GNOME extension. What was opened last is in front.
+    struct FakeExtension(Done);
+
+    impl FakeExtension {
+        fn run(&self, apps: &[String], what: &str) -> bool {
+            let front = self.front();
+            let is_allowed = apps.contains(&front);
+            if is_allowed {
+                self.0.lock().unwrap().push(format!("{what} in {front}"));
+            }
+            is_allowed
+        }
+    }
 
     #[zbus::interface(name = "io.github.fattykidd.Argus")]
     impl FakeExtension {
         fn running(&self) -> Vec<String> {
             self.0.lock().unwrap().clone()
         }
+        fn front(&self) -> String {
+            let done = self.0.lock().unwrap();
+            let opened = done.iter().rev().find(|what| !what.contains(" in "));
+            opened.cloned().unwrap_or_default()
+        }
         fn open(&self, app: String) -> bool {
             self.0.lock().unwrap().push(app);
             true
         }
+        fn next_window(&self, apps: Vec<String>, backwards: bool) -> bool {
+            self.run(&apps, if backwards { "previous" } else { "next" })
+        }
+        fn close_window(&self, apps: Vec<String>) -> bool {
+            self.run(&apps, "close")
+        }
+        fn press(&self, apps: Vec<String>, key: String) -> bool {
+            self.run(&apps, &key)
+        }
+        fn r#type(&self, apps: Vec<String>, text: String) -> bool {
+            self.run(&apps, &format!("'{text}'"))
+        }
+    }
+
+    /// Typing is allowed in the game only.
+    fn rules() -> Rules {
+        Rules::new(allowed(), true, &["My Game.desktop".to_owned()], &[])
     }
 
     /// A helper on a pretend desktop.
-    pub async fn start(name: &str) -> (PathBuf, Opened) {
-        let opened = Opened::default();
+    pub async fn start(name: &str) -> (PathBuf, Done) {
+        let done = Done::default();
         let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
         let fake = zbus::connection::Builder::unix_stream(theirs)
             .server(zbus::Guid::generate())
             .unwrap()
             .p2p()
-            .serve_at("/io/github/fattykidd/Argus", FakeExtension(opened.clone()))
+            .serve_at("/io/github/fattykidd/Argus", FakeExtension(done.clone()))
             .unwrap()
             .build();
         let session = zbus::connection::Builder::unix_stream(ours).p2p().build();
@@ -334,30 +580,84 @@ pub mod tests {
         let at = socket.clone();
         tokio::spawn(async move {
             let _fake = fake;
-            serve(&at, allowed(), Shell::Gnome(session)).await
+            serve(&at, rules(), Shell::Gnome(session)).await
         });
         while tokio::net::UnixStream::connect(&socket).await.is_err() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        (socket, opened)
+        (socket, done)
     }
 
     #[tokio::test]
     async fn opens_only_what_is_allowed() {
-        let (socket, opened) = start("open").await;
+        let (socket, done) = start("open").await;
         let is_open = |desktop: &Desktop| desktop.apps.iter().map(|app| app.is_open).collect::<Vec<_>>();
         let before = ask_list(&socket, &allowed()).await;
-        assert!(before.is_ready);
+        assert!(before.is_ready && before.front.is_none());
         assert_eq!(is_open(&before), [Some(false), Some(false)]);
 
-        assert!(ask_to_open(&socket, "My Game.desktop").await.unwrap());
-        assert!(ask_to_open(&socket, "org.gnome.Terminal.desktop").await.is_err());
-        assert!(ask_to_open(&socket, "../../x").await.is_err());
-        assert_eq!(*opened.lock().unwrap(), ["My Game.desktop"]);
+        let open = async |id: &str| ask_for(&socket, Task::Open(id.to_owned())).await;
+        assert_eq!(open("My Game.desktop").await.unwrap(), Outcome::Done);
+        assert!(open("org.gnome.Terminal.desktop").await.is_err());
+        assert!(open("../../x").await.is_err());
+        assert_eq!(*done.lock().unwrap(), ["My Game.desktop"]);
+        let after = ask_list(&socket, &allowed()).await;
+        assert_eq!(is_open(&after), [Some(true), Some(false)]);
+        assert_eq!(after.front.as_deref(), Some("My Game.desktop"));
+    }
+
+    #[tokio::test]
+    async fn types_only_where_it_may() {
+        let (socket, done) = start("type").await;
+        let ask = async |task| ask_for(&socket, task).await.unwrap();
+        // Nothing of ours is in front yet
+        assert_eq!(ask(Task::Press(Key::Up, 1)).await, Outcome::OtherInFront);
+
+        ask(Task::Open(FILES.to_owned())).await;
+        assert_eq!(ask(Task::Press(Key::NextField, 2)).await, Outcome::Done);
+        assert_eq!(ask(Task::Type("x".to_owned())).await, Outcome::OtherInFront);
         assert_eq!(
-            is_open(&ask_list(&socket, &allowed()).await),
-            [Some(true), Some(false)]
+            ask(Task::Close("My Game.desktop".to_owned())).await,
+            Outcome::OtherInFront
         );
+        ask(Task::Window(Direction::Previous)).await;
+
+        ask(Task::Open("My Game.desktop".to_owned())).await;
+        assert_eq!(ask(Task::Type("é & 1".to_owned())).await, Outcome::Done);
+        ask(Task::Close("My Game.desktop".to_owned())).await;
+        assert!(
+            ask_for(&socket, Task::Close("term.desktop".to_owned()))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            *done.lock().unwrap(),
+            [
+                "org.gnome.Nautilus.desktop",
+                "next-field in org.gnome.Nautilus.desktop",
+                "next-field in org.gnome.Nautilus.desktop",
+                "previous in org.gnome.Nautilus.desktop",
+                "My Game.desktop",
+                "'é & 1' in My Game.desktop",
+                "close in My Game.desktop",
+            ]
+        );
+    }
+
+    #[test]
+    fn no_keys_in_a_terminal() {
+        let game = "My Game.desktop".to_owned();
+        let typing = [game.clone(), FILES.to_owned(), "unknown.desktop".to_owned()];
+        let rules = Rules::new(allowed(), true, &typing, std::slice::from_ref(&game));
+        assert_eq!(
+            (rules.keys, rules.typing),
+            (vec![FILES.to_owned()], vec![FILES.to_owned()])
+        );
+        // Opening it is still fine
+        assert!(rules.apps.contains_key(&game));
+        // Without keys there is no typing either
+        let rules = Rules::new(allowed(), false, &typing, &[]);
+        assert!(rules.keys.is_empty() && rules.typing.is_empty());
     }
 
     #[tokio::test]
@@ -366,7 +666,10 @@ pub mod tests {
         let desktop = ask_list(nowhere, &allowed()).await;
         assert!(!desktop.is_ready);
         assert_eq!(desktop.apps[1].name, "Files");
-        assert!(!ask_to_open(nowhere, FILES).await.unwrap());
+        assert_eq!(
+            ask_for(nowhere, Task::Open(FILES.to_owned())).await.unwrap(),
+            Outcome::NobodyThere
+        );
     }
 
     #[test]
@@ -383,6 +686,14 @@ pub mod tests {
             )
         };
         write(system.join("firefox.desktop"), &app("Firefox", ""));
+        write(
+            system.join("code.desktop"),
+            &app("Code", "Categories=Development;IDE;"),
+        );
+        write(
+            system.join("term.desktop"),
+            &app("Term", "Categories=System;TerminalEmulator;"),
+        );
         write(system.join("kde/kate.desktop"), &app("Kate", ""));
         write(system.join("hidden.desktop"), &app("Hidden", "NoDisplay=true"));
         write(system.join("game.desktop"), &app("Game", ""));
@@ -390,13 +701,28 @@ pub mod tests {
         // Hidden by this person
         write(own.join("game.desktop"), &app("Game", "Hidden=true"));
         write(own.join("My Tool.desktop"), &app("a tool", ""));
-        let expected = [
-            ("My Tool.desktop", "a tool"),
-            ("firefox.desktop", "Firefox"),
-            ("kde-kate.desktop", "Kate"),
-        ]
-        .map(|(id, name)| (id.to_owned(), name.to_owned()));
-        assert_eq!(installed_in(&[own, system]), expected);
+        let found = installed_in(&[own, system]);
+        let short: Vec<_> = found
+            .iter()
+            .map(|app| {
+                (
+                    app.id.as_str(),
+                    app.name.as_str(),
+                    app.is_terminal,
+                    app.has_terminal,
+                )
+            })
+            .collect();
+        assert_eq!(
+            short,
+            [
+                ("My Tool.desktop", "a tool", false, false),
+                ("code.desktop", "Code", false, true),
+                ("firefox.desktop", "Firefox", false, false),
+                ("kde-kate.desktop", "Kate", false, false),
+                ("term.desktop", "Term", true, false),
+            ]
+        );
     }
 
     #[tokio::test]

@@ -252,7 +252,16 @@ async fn a_remote_controls_a_pc() {
     std::fs::remove_file(file).ok();
 }
 
-/// Needs a desktop too, with the calculator of GNOME allowed.
+/// Press a button of the app screen.
+async fn send(remote: &mut TestRemote, command: &str) {
+    let command = json!({
+        "entity_id": "remote.test-pc.apps", "cmd_id": "send_cmd", "params": { "command": command },
+    });
+    let answer = remote.request("entity_command", Some(command)).await.unwrap();
+    assert_eq!(answer["code"], 200, "{answer}");
+}
+
+/// Needs a desktop too, with keys and typing allowed in the calculator of GNOME.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a running agent and a desktop"]
 async fn a_remote_opens_an_app() {
@@ -262,6 +271,7 @@ async fn a_remote_opens_an_app() {
         "id": "test-pc", "name": "Debbie", "address": format!("{ADDRESS}:9180"), "token": token,
         "fingerprint": fingerprint, "mac_addresses": [],
         "apps": [{ "id": calculator, "name": "Calculator", "is_shown": true }],
+        "can_press": true, "can_type": true,
     });
     let file = std::env::temp_dir().join(format!("argus-apps-{}.json", std::process::id()));
     let pcs = DeviceStore::with(ConfigStore::at(&file)).await.unwrap();
@@ -294,13 +304,20 @@ async fn a_remote_opens_an_app() {
         .await
         .unwrap();
     expect_status(&mut remote, "None open").await;
-    let open = json!({
-        "entity_id": "remote.test-pc.apps", "cmd_id": "send_cmd",
-        "params": { "command": "OPEN_CALCULATOR" },
-    });
-    let answer = remote.request("entity_command", Some(open)).await.unwrap();
-    assert_eq!(answer["code"], 200, "{answer}");
+    send(&mut remote, "OPEN_CALCULATOR").await;
     expect_status(&mut remote, "Opened Calculator").await;
     expect_status(&mut remote, "Open: Calculator").await;
+
+    for command in ["TYPE_1", "TYPE_2", "TYPE_TIMES", "TYPE_1", "TYPE_2", "KEY_ENTER"] {
+        send(&mut remote, command).await;
+    }
+    // A moment to look at it: it should say 144
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    send(&mut remote, "WINDOW_CLOSE").await;
+    expect_status(&mut remote, "Press again to close Calculator").await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    send(&mut remote, "WINDOW_CLOSE").await;
+    expect_status(&mut remote, "Closed Calculator").await;
+    expect_status(&mut remote, "None open").await;
     std::fs::remove_file(file).ok();
 }

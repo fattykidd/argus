@@ -121,7 +121,7 @@ impl Display {
             Some(Err(AgentError::WrongToken)) => "On, but the token is wrong".to_owned(),
             Some(Err(AgentError::WrongFingerprint)) => "On, but the fingerprint is wrong".to_owned(),
             Some(Err(AgentError::NotAllowed)) => "On, but this Remote isn't allowed".to_owned(),
-            Some(Err(AgentError::NobodyThere | AgentError::Other(_))) => {
+            Some(Err(AgentError::NobodyThere | AgentError::OtherInFront | AgentError::Other(_))) => {
                 "On, but the agent has a problem".to_owned()
             }
         }

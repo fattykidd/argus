@@ -149,6 +149,8 @@ async fn connect(input: &InputValues) -> Result<Pc, String> {
         token,
         fingerprint,
         mac_addresses: status.mac_addresses,
+        can_press: desktop.can_press,
+        can_type: desktop.can_type,
         apps: desktop
             .apps
             .into_iter()
@@ -177,7 +179,7 @@ fn advice(error: &AgentError) -> String {
         AgentError::NotAllowed => {
             "The PC answered, but this Remote isn't allowed to control it. Run this on the PC: sudo /usr/local/bin/argus-agent configure"
         }
-        AgentError::NobodyThere | AgentError::Other(_) => "The agent had a problem. Look in its log: journalctl -u argus-agent",
+        AgentError::NobodyThere | AgentError::OtherInFront | AgentError::Other(_) => "The agent had a problem. Look in its log: journalctl -u argus-agent",
     }
     .to_owned()
 }

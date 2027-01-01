@@ -14,7 +14,7 @@ use ucr_integration::entity::{
 use ucr_integration::{DeviceConnection, DeviceHandle, Error, IntegrationHandle};
 
 use crate::agent::{Action, Agent, AgentError, ContainerAction};
-use crate::apps::{self, Apps};
+use crate::apps::{self, Apps, Screen};
 use crate::config::{Pc, PcApp, PcContainer};
 use crate::containers::Containers;
 use crate::display::Display;
@@ -39,6 +39,7 @@ struct Running {
     apps: Mutex<Apps>,
     /// The apps that were picked for the Remote.
     shown_apps: Vec<PcApp>,
+    screen: Screen,
     /// Rings when a button was pressed, so the status line follows at once.
     look_now: Notify,
 }
@@ -51,6 +52,7 @@ pub async fn add(
     let pin = Fingerprint::parse(&pc.fingerprint).ok_or("the stored fingerprint is damaged")?;
     let agent = Agent::new(&pc.address, &pc.token, pin)?;
     let display = Mutex::new(Display::new(&pc.name));
+    let screen = Screen::new(&pc);
     let shown_apps = pc.apps.iter().filter(|app| app.is_shown).cloned().collect();
     let running = Arc::new(Running {
         pc,
@@ -59,6 +61,7 @@ pub async fn add(
         containers: Mutex::default(),
         apps: Mutex::default(),
         shown_apps,
+        screen,
         look_now: Notify::new(),
     });
 
@@ -148,15 +151,16 @@ async fn add_apps(device: &DeviceHandle, running: &Arc<Running>) -> Result<Entit
             NoCommands,
         )
         .await?;
-    let commands = apps::commands(&running.shown_apps);
+    let screen = &running.screen;
     let screen = Remote::entity(format!("remote.{id}.apps"), format!("{pc} apps"))
-        .with_simple_commands(commands.iter().map(|(command, _)| command.clone()))
-        .with_user_interface(apps::pages(&commands))
+        .with_simple_commands(screen.keys.iter().map(|key| key.command.clone()))
+        .with_button_mapping(screen.buttons())
+        .with_user_interface(screen.pages())
         .with_attributes(RemoteState::On);
     let running = running.clone();
     let handler = move |_: EntityHandle<Remote>, command: RemoteCommand| {
         let running = running.clone();
-        async move { running.open_app(command).await }
+        async move { running.press_on_screen(command).await }
     };
     device.add_entity(screen, handler).await?;
     Ok(line)
@@ -303,24 +307,49 @@ impl Running {
         self.apps.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    async fn open_app(&self, command: RemoteCommand) -> Result<(), CommandError> {
-        let RemoteCommand::Send { command, .. } = command else {
-            return Err(CommandError::NotImplemented("only the apps' own buttons".into()));
+    /// A button of the app screen, or a real one that does the same.
+    async fn press_on_screen(&self, command: RemoteCommand) -> Result<(), CommandError> {
+        let RemoteCommand::Send { command, repeat, .. } = command else {
+            return Err(CommandError::NotImplemented(
+                "only the screen's own buttons".into(),
+            ));
         };
-        let commands = apps::commands(&self.shown_apps);
-        let (_, app) = commands
-            .iter()
-            .find(|(name, _)| *name == command)
-            .ok_or_else(|| CommandError::NotImplemented("this app isn't on the Remote any more".into()))?;
-        let (pc, name) = (&self.pc.name, &app.name);
-        self.agent.open(&app.id).await.map_err(|error| {
-            warn!("can't open {name} on {pc}: {error}");
-            refusal(&error)
-        })?;
-        info!("opened {name} on {pc}");
-        self.apps().opened(name, Instant::now());
+        let key = self.screen.keys.iter().find(|key| key.command == command);
+        let Some(key) = key else {
+            return Err(CommandError::NotImplemented(
+                "this isn't on the Remote any more".into(),
+            ));
+        };
+        let agent = &self.agent;
+        let result = match &key.action {
+            apps::Action::Open(app) => agent.open(&app.id).await,
+            apps::Action::Key(name) => agent.press_key(name, repeat).await,
+            apps::Action::Type(sign) => agent.type_text(&sign.to_string()).await,
+            apps::Action::Window(direction) => agent.other_window(direction).await,
+            apps::Action::Close => agent.close_window().await,
+        };
+        let now = Instant::now();
+        let outcome = match result {
+            Ok(press) => {
+                match &key.action {
+                    apps::Action::Open(app) => {
+                        info!("opened {} on {}", app.name, self.pc.name);
+                        self.apps().opened(&app.name, now);
+                    }
+                    apps::Action::Close => self.apps().closed(press, now),
+                    // Too many to look again after each, and nobody's business what they were.
+                    _ => return Ok(()),
+                }
+                Ok(())
+            }
+            Err(error) => {
+                warn!("a button of the app screen of {} failed: {error}", self.pc.name);
+                self.apps().refused(&error, now);
+                Err(refusal(&error))
+            }
+        };
         self.look_now.notify_one();
-        Ok(())
+        outcome
     }
 
     /// Ask the PC how it's doing.
@@ -424,6 +453,7 @@ fn refusal(error: &AgentError) -> CommandError {
             AgentError::NoAnswer => "the PC doesn't answer",
             AgentError::NotAllowed => "the PC's settings don't allow this",
             AgentError::NobodyThere => "the screen is locked, or nobody is logged in",
+            AgentError::OtherInFront => "another app is in front",
             _ => "the agent refused",
         }
         .into(),

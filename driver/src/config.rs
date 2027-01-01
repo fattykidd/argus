@@ -25,6 +25,11 @@ pub struct Pc {
     /// The apps the PC allowed then.
     #[serde(default)]
     pub apps: Vec<PcApp>,
+    /// Whether the PC allowed pressing keys and typing then, so there are pages for it.
+    #[serde(default)]
+    pub can_press: bool,
+    #[serde(default)]
+    pub can_type: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

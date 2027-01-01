@@ -28,6 +28,12 @@ pub struct Config {
     pub containers: Allowed,
     /// The person whose desktop the apps open on.
     pub desktop_user: Option<String>,
+    /// Whether it may press arrows, Enter and the like in the apps below.
+    #[serde(default)]
+    pub keys: bool,
+    /// The apps it may type in.
+    #[serde(default)]
+    pub typing: Vec<String>,
     /// The apps it may open there, by the name of their file. No others.
     #[serde(default)]
     pub apps: Apps,
@@ -82,6 +88,13 @@ impl Config {
                 text,
                 "\n# Whose desktop the apps open on.\ndesktop_user = {}\n",
                 value(user)?
+            )?;
+            write!(
+                text,
+                "\n# Whether they may press arrows, Enter and the like in those apps, and in which they may type.\n\
+                 # Never in a terminal, whatever it says here.\nkeys = {}\ntyping = {}\n",
+                self.keys,
+                value(&self.typing)?
             )?;
         }
         if !self.containers.is_empty() {
@@ -162,6 +175,8 @@ mod tests {
             .insert("uc-intg.hyperion_1".to_owned(), ContainerAction::BASIC.to_vec());
         config.desktop_user = Some("me".to_owned());
         config.apps = crate::apps::tests::allowed();
+        config.keys = true;
+        config.typing = vec!["My Game.desktop".to_owned()];
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
         let old = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();

@@ -21,7 +21,11 @@ What the agent can do so far:
 | `POST /v1/containers/{name}/update` | Updates one, on the second press within 5 seconds |
 | `POST /v1/containers/check` | Looks for updates, without installing them |
 | `GET /v1/apps` | Lists the apps you allow, and which ones are open |
-| `POST /v1/apps/{id}/open` | Opens one, or brings it to the front |
+| `POST /v1/apps/{id}/open` | Opens one, or brings it to the front. In front already? Then its next window |
+| `POST /v1/desktop/windows/{next or previous}` | Goes to another window of the app in front |
+| `POST /v1/desktop/close` | Closes the window in front, on the second press within 5 seconds |
+| `POST /v1/desktop/keys/{key}` | Presses an arrow, Enter, Escape, Tab, Backspace or Find in the app in front |
+| `POST /v1/desktop/type` | Types a text in the app in front: `{"text": "hello"}` |
 
 Everything except the status is off until you allow it, with `sudo /usr/local/bin/argus-agent configure` on the PC.
 
@@ -39,6 +43,9 @@ Everything except the status is off until you allow it, with `sudo /usr/local/bi
 - The Remote gets to see only those containers, and never their settings, which may hold passwords.
 - Apps are opened by another small helper, which runs as you while you are logged in. It opens only the apps you allow, with
   nothing added to them, and never while the screen is locked (on GNOME).
+- Keys and typing each have a switch of their own. They only work in the apps you allow, while one of those is in front, and
+  never in a terminal. What was typed isn't logged. Whoever can type in an app can do most of what you can do in it, so
+  leave it off for programming tools with a terminal inside, and don't type passwords this way.
 - What a Remote may do can only be changed on the PC itself, with sudo.
 - Every press and every refused request is logged: `journalctl -u argus-agent -u argus-containers`.
 
@@ -101,12 +108,22 @@ labels:
 ### Opening apps
 
 Tick the apps in `configure`, run the setup of the driver again, and add **apps** to a page: a screen with a button for each.
-An app that is open already comes to the front.
+An app that is open already comes to the front, and another press goes to its next window.
+
+More pages follow if you allow them: **Control** with arrows and windows, **Numbers** and **Letters**. Some real buttons
+work too:
+
+| Button on the Remote | On the PC |
+|---|---|
+| D-pad and OK | Arrow keys and Enter |
+| Back | Escape |
+| Channel up and down | Next and previous window |
 
 The Remote takes over that screen when you add it, and then it's yours to change. An app you pick later comes along as a
-command, for a button you make yourself. To get a new screen, remove it from the Remote and add it again.
+command, for a button you make yourself. To get a new screen, also after allowing keys or
+typing, remove it from the Remote and add it again.
 
-| Desktop | Opens apps | Brings them to the front |
+| Desktop | Opens apps | To the front, windows, keys and typing |
 |---|---|---|
 | GNOME 46 and newer | Yes | Yes, with the extension that comes with the agent |
 | Others | Launches them, like a click on their icon. Not tried yet | Not yet |

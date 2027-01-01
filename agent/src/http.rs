@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use http_body_util::{BodyExt, Empty};
+use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
@@ -18,7 +18,15 @@ pub async fn send_to_file(socket: &Path, method: Method, path: &str) -> Result<A
     let stream = UnixStream::connect(socket)
         .await
         .with_context(|| format!("can't reach {}", socket.display()))?;
-    send(stream, method, path, None).await
+    send(stream, method, path, None, String::new()).await
+}
+
+/// The same, with a text to go along.
+pub async fn send_text_to_file(socket: &Path, path: &str, text: String) -> Result<Answer> {
+    let stream = UnixStream::connect(socket)
+        .await
+        .with_context(|| format!("can't reach {}", socket.display()))?;
+    send(stream, Method::POST, path, None, text).await
 }
 
 /// To a service that listens on a port. `login` is the whole Authorization header.
@@ -26,7 +34,7 @@ pub async fn send_to_port(address: SocketAddr, method: Method, path: &str, login
     let stream = TcpStream::connect(address)
         .await
         .with_context(|| format!("can't reach {address}"))?;
-    send(stream, method, path, Some(login)).await
+    send(stream, method, path, Some(login), String::new()).await
 }
 
 async fn send(
@@ -34,6 +42,7 @@ async fn send(
     method: Method,
     path: &str,
     login: Option<&str>,
+    text: String,
 ) -> Result<Answer> {
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     tokio::spawn(connection);
@@ -45,7 +54,9 @@ async fn send(
     if let Some(login) = login {
         request = request.header(header::AUTHORIZATION, login);
     }
-    let response = sender.send_request(request.body(Empty::<Bytes>::new())?).await?;
+    let response = sender
+        .send_request(request.body(Full::<Bytes>::from(text))?)
+        .await?;
     let status = response.status();
     Ok((status, response.into_body().collect().await?.to_bytes()))
 }

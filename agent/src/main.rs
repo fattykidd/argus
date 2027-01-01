@@ -21,9 +21,9 @@ mod wud;
 
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
-use crate::apps::Shell;
+use crate::apps::{Rules, Shell};
 use crate::config::Config;
 use crate::docker::Docker;
 use crate::secrets::Secrets;
@@ -85,5 +85,12 @@ async fn run_apps() -> Result<()> {
     let config = Config::load(Path::new(CONFIG_FILE))?;
     let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     let shell = Shell::find(&desktops).await?;
-    apps::serve(Path::new(apps::SOCKET), config.apps, shell).await
+    let home = std::env::var("HOME").context("nobody's home")?;
+    let terminals: Vec<String> = apps::installed(Path::new(&home))
+        .into_iter()
+        .filter(|app| app.is_terminal)
+        .map(|app| app.id)
+        .collect();
+    let rules = Rules::new(config.apps, config.keys, &config.typing, &terminals);
+    apps::serve(Path::new(apps::SOCKET), rules, shell).await
 }

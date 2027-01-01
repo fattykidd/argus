@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use inquire::validator::Validation;
 use inquire::{Confirm, InquireError, MultiSelect, Password, PasswordDisplayMode, Text};
 
-use crate::apps::{self, Apps};
+use crate::apps::{self, Apps, Installed};
 use crate::config::Config;
 use crate::containers::Allowed;
 use crate::docker::{ContainerAction, Docker, Found};
@@ -83,7 +83,9 @@ async fn ask(
         login = ask_updates(&mut new.containers, &old.containers, found, login).await?;
     }
     if let Some(person) = Person::at_this_desktop(old.desktop_user.as_deref()) {
-        new.apps = ask_apps(&old.apps, apps::installed(Path::new(&person.home)), &person.name)?;
+        let installed = apps::installed(Path::new(&person.home));
+        new.apps = ask_apps(&old.apps, &installed, &person.name)?;
+        (new.keys, new.typing) = ask_keys(&new, &installed)?;
         new.desktop_user = (!new.apps.is_empty()).then_some(person.name);
     }
     println!("\n{}", summary(&new));
@@ -371,16 +373,16 @@ fn home_of(people: &str, name: &str) -> Option<String> {
         .map(|fields| fields[5].to_owned())
 }
 
-fn ask_apps(old: &Apps, installed: Vec<(String, String)>, person: &str) -> Result<Apps, InquireError> {
+fn ask_apps(old: &Apps, installed: &[Installed], person: &str) -> Result<Apps, InquireError> {
     let gone: Vec<_> = old
         .iter()
-        .filter(|(id, _)| !installed.iter().any(|(known, _)| known == *id))
+        .filter(|(id, _)| !installed.iter().any(|known| known.id == **id))
         .map(|(id, name)| (id.clone(), name.clone(), " (not found)"))
         .collect();
     // The ones that are ticked already come first: there can be a lot of apps.
     let (ticked, others): (Vec<_>, Vec<_>) = installed
-        .into_iter()
-        .map(|(id, name)| (id, name, ""))
+        .iter()
+        .map(|app| (app.id.clone(), app.name.clone(), ""))
         .chain(gone)
         .partition(|(id, ..)| old.contains_key(id));
     let lines: Vec<_> = ticked
@@ -403,6 +405,48 @@ fn ask_apps(old: &Apps, installed: Vec<(String, String)>, person: &str) -> Resul
     }
     let question = format!("Which apps may they open on {person}'s desktop? Type to search.");
     Ok(tick(&question, lines)?.into_iter().collect())
+}
+
+/// Whether they may press keys, and in which apps they may type.
+fn ask_keys(config: &Config, installed: &[Installed]) -> Result<(bool, Vec<String>), InquireError> {
+    let none = (false, Vec::new());
+    let lines = typing_lines(config, installed);
+    if lines.is_empty() {
+        return Ok(none);
+    }
+    println!("\nKeys only go to the apps you just picked, never to a terminal or a locked screen.");
+    let keys = Confirm::new("May they use the arrow keys, Enter, Tab and a few more in them?")
+        .with_default(config.keys)
+        .prompt()?;
+    if !keys {
+        return Ok(none);
+    }
+    println!("\nWhoever can type in an app can do most of what you can do in it.");
+    Ok((true, tick("In which ones may they type, too?", lines)?))
+}
+
+/// The apps to type in. No terminals, and a warning for what has one inside.
+fn typing_lines(config: &Config, installed: &[Installed]) -> Vec<(Choice<String>, bool)> {
+    config
+        .apps
+        .iter()
+        .filter_map(|(id, name)| {
+            let app = installed.iter().find(|app| app.id == *id);
+            if app.is_some_and(|app| app.is_terminal) {
+                return None;
+            }
+            let warning = if app.is_some_and(|app| app.has_terminal) {
+                " (has a terminal inside: better not)"
+            } else {
+                ""
+            };
+            let choice = Choice {
+                value: id.clone(),
+                label: format!("{name}{warning}"),
+            };
+            Some((choice, config.typing.contains(id)))
+        })
+        .collect()
 }
 
 fn summary(config: &Config) -> String {
@@ -436,7 +480,13 @@ fn summary(config: &Config) -> String {
         text += &format!("{name}: {}", names.join(", "));
     }
     let apps: Vec<_> = config.apps.values().cloned().collect();
-    text + "\nApps:        " + &list(apps) + "\n"
+    let typing = config.typing.iter().filter_map(|id| config.apps.get(id).cloned());
+    format!(
+        "{text}\nApps:        {}\nKeys:        {}\nTyping in:   {}\n",
+        list(apps),
+        if config.keys { "yes" } else { "no" },
+        list(typing.collect()),
+    )
 }
 
 /// The helpers only run when there is something for them to do.
@@ -549,13 +599,53 @@ mod tests {
             ),
             desktop_user: Some("me".to_owned()),
             apps: apps::tests::allowed(),
+            keys: true,
+            typing: vec!["org.gnome.Nautilus.desktop".to_owned()],
         };
         assert_eq!(
             summary(&config),
             "Remotes:     192.168.50.52\n\
              Power:       restart, power off\n\
              Containers:  adguardhome: restart\n             jellyfin: start, stop, restart\n\
-             Apps:        My Game, Files\n"
+             Apps:        My Game, Files\n\
+             Keys:        yes\n\
+             Typing in:   Files\n"
+        );
+    }
+
+    #[test]
+    fn offers_no_typing_in_a_terminal() {
+        let app = |id: &str, is_terminal, has_terminal| Installed {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            is_terminal,
+            has_terminal,
+        };
+        let installed = [
+            app("code", false, true),
+            app("files", false, false),
+            app("term", true, false),
+        ];
+        let config = Config {
+            listen: ([0, 0, 0, 0], 9180).into(),
+            allowed: Vec::new(),
+            power: Vec::new(),
+            containers: Allowed::new(),
+            desktop_user: None,
+            apps: installed.iter().map(|a| (a.id.clone(), a.name.clone())).collect(),
+            keys: true,
+            typing: vec!["files".to_owned(), "term".to_owned()],
+        };
+        let lines: Vec<_> = typing_lines(&config, &installed)
+            .into_iter()
+            .map(|(choice, ticked)| (choice.label, ticked))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("code (has a terminal inside: better not)".to_owned(), false),
+                ("files".to_owned(), true),
+            ]
         );
     }
 

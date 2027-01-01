@@ -14,9 +14,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_server::Handle;
 use axum_server::tls_rustls::RustlsConfig;
+use serde::Deserialize;
 use tracing::{info, warn};
 
-use crate::apps::{self, Apps, Desktop};
+use crate::apps::{self, Apps, Desktop, Direction, Key, Outcome, Task};
 use crate::config::Config;
 use crate::confirm::{Confirmation, Press};
 use crate::containers::{self, Allowed};
@@ -35,6 +36,9 @@ struct Controls {
     power: Vec<Action>,
     containers: Allowed,
     apps: Apps,
+    keys: bool,
+    /// Whether there is any app to type in. The helper knows which.
+    typing: bool,
     helpers: Helpers,
     confirmation: Confirmation<Wanted>,
 }
@@ -50,7 +54,19 @@ struct Helpers {
 enum Wanted {
     Power(Action),
     Container(String, ContainerAction),
+    /// The window in front, of this app
+    Close(String),
 }
+
+#[derive(Deserialize)]
+struct Typed {
+    text: String,
+}
+
+/// The most to type at once
+const LONGEST_TEXT: usize = 500;
+/// The most times to press a key at once, for a button that is held
+const MOST_TIMES: u8 = 10;
 
 pub async fn serve(config: Config, secrets: Secrets) -> Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -81,6 +97,8 @@ fn router(config: Config, secrets: Secrets, helpers: Helpers) -> Router {
     let controls = Arc::new(Controls {
         power: config.power,
         containers: config.containers,
+        keys: config.keys && !config.apps.is_empty(),
+        typing: config.keys && !config.typing.is_empty(),
         apps: config.apps,
         helpers,
         confirmation: Confirmation::default(),
@@ -94,6 +112,11 @@ fn router(config: Config, secrets: Secrets, helpers: Helpers) -> Router {
         .route("/v1/containers/{name}/{action}", post(press_container))
         .route("/v1/apps", get(list_apps))
         .route("/v1/apps/{id}/open", post(open_app))
+        .route("/v1/desktop/keys/{key}", post(press_key))
+        .route("/v1/desktop/keys/{key}/{times}", post(press_key_often))
+        .route("/v1/desktop/type", post(type_text))
+        .route("/v1/desktop/windows/{direction}", post(other_window))
+        .route("/v1/desktop/close", post(close_window))
         .with_state(controls)
         .fallback(async || StatusCode::NOT_FOUND)
         .layer(middleware::from_fn_with_state(guard, check_caller))
@@ -228,7 +251,11 @@ async fn list_apps(State(controls): State<Arc<Controls>>) -> Json<Desktop> {
     if controls.apps.is_empty() {
         return Json(Desktop::default());
     }
-    Json(apps::ask_list(&controls.helpers.apps, &controls.apps).await)
+    Json(Desktop {
+        can_press: controls.keys,
+        can_type: controls.typing,
+        ..apps::ask_list(&controls.helpers.apps, &controls.apps).await
+    })
 }
 
 /// Open an app, or bring it to the front. Harmless, so one press is enough.
@@ -243,14 +270,101 @@ async fn open_app(
         return Err(StatusCode::FORBIDDEN);
     }
     info!("{address} opens {id}");
-    match apps::ask_to_open(&controls.helpers.apps, &id).await {
-        Ok(true) => Ok(Json(Press::Accepted)),
-        Ok(false) => Err(StatusCode::CONFLICT),
-        Err(error) => {
-            warn!("can't open {id}: {error:#}");
-            Err(StatusCode::BAD_GATEWAY)
+    controls.on_the_desktop(Task::Open(id)).await
+}
+
+impl Controls {
+    async fn on_the_desktop(&self, task: Task) -> Result<Json<Press>, StatusCode> {
+        match apps::ask_for(&self.helpers.apps, task).await {
+            Ok(Outcome::Done) => Ok(Json(Press::Accepted)),
+            Ok(Outcome::NobodyThere) => Err(StatusCode::CONFLICT),
+            Ok(Outcome::OtherInFront) => Err(StatusCode::PRECONDITION_FAILED),
+            Err(error) => {
+                warn!("that didn't work on the desktop: {error:#}");
+                Err(StatusCode::BAD_GATEWAY)
+            }
         }
     }
+}
+
+async fn press_key(
+    controls: State<Arc<Controls>>,
+    caller: ConnectInfo<SocketAddr>,
+    UrlPath(key): UrlPath<Key>,
+) -> Result<Json<Press>, StatusCode> {
+    press_key_often(controls, caller, UrlPath((key, 1))).await
+}
+
+/// Press a key in the app in front, more than once if its button is held.
+async fn press_key_often(
+    State(controls): State<Arc<Controls>>,
+    ConnectInfo(caller): ConnectInfo<SocketAddr>,
+    UrlPath((key, times)): UrlPath<(Key, u8)>,
+) -> Result<Json<Press>, StatusCode> {
+    let address = caller.ip().to_canonical();
+    if !controls.keys {
+        warn!("refused {address}: keys are not turned on in the settings");
+        return Err(StatusCode::FORBIDDEN);
+    }
+    info!("{address} presses {}", key.name());
+    controls
+        .on_the_desktop(Task::Press(key, times.clamp(1, MOST_TIMES)))
+        .await
+}
+
+/// Type a text in the app in front.
+async fn type_text(
+    State(controls): State<Arc<Controls>>,
+    ConnectInfo(caller): ConnectInfo<SocketAddr>,
+    Json(Typed { text }): Json<Typed>,
+) -> Result<Json<Press>, StatusCode> {
+    let address = caller.ip().to_canonical();
+    if !controls.typing {
+        warn!("refused {address}: typing is not turned on in the settings");
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if text.is_empty() || text.chars().count() > LONGEST_TEXT || text.contains(char::is_control) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    // Never what: it can be anything, also a password.
+    info!("{address} types something");
+    controls.on_the_desktop(Task::Type(text)).await
+}
+
+/// Go to the next or previous window of the app in front.
+async fn other_window(
+    State(controls): State<Arc<Controls>>,
+    UrlPath(direction): UrlPath<Direction>,
+) -> Result<Json<Press>, StatusCode> {
+    if controls.apps.is_empty() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    controls.on_the_desktop(Task::Window(direction)).await
+}
+
+/// Close the window in front, on the second press. If another app came in front in between, that
+/// one needs two presses of its own.
+async fn close_window(
+    State(controls): State<Arc<Controls>>,
+    ConnectInfo(caller): ConnectInfo<SocketAddr>,
+) -> Result<Json<Press>, StatusCode> {
+    let address = caller.ip().to_canonical();
+    if controls.apps.is_empty() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let desktop = apps::ask_list(&controls.helpers.apps, &controls.apps).await;
+    if !desktop.is_ready {
+        return Err(StatusCode::CONFLICT);
+    }
+    let id = desktop.front.ok_or(StatusCode::PRECONDITION_FAILED)?;
+    let press = controls
+        .confirmation
+        .press(Wanted::Close(id.clone()), true, Instant::now());
+    info!("{address} closes a window of {id}: {press:?}");
+    if press == Press::Accepted {
+        return controls.on_the_desktop(Task::Close(id)).await;
+    }
+    Ok(Json(press))
 }
 
 async fn stop_on_signal(handle: Handle<SocketAddr>) {
@@ -306,6 +420,8 @@ mod tests {
             containers: containers::tests::allowed(),
             desktop_user: None,
             apps: apps::tests::allowed(),
+            keys: true,
+            typing: vec!["My Game.desktop".to_owned()],
         };
         (router(config, secrets, helpers), token)
     }
@@ -317,11 +433,23 @@ mod tests {
         path: &str,
         token: &str,
     ) -> (StatusCode, String) {
+        request_with(app, method, caller, path, token, "").await
+    }
+
+    async fn request_with(
+        app: Router,
+        method: &str,
+        caller: [u8; 4],
+        path: &str,
+        token: &str,
+        body: &str,
+    ) -> (StatusCode, String) {
         let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .body(Body::empty())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_owned()))
             .unwrap();
         request
             .extensions_mut()
@@ -466,5 +594,55 @@ mod tests {
         assert!(body.contains(r#""is_ready":false"#), "{body}");
         let open = "/v1/apps/org.gnome.Nautilus.desktop/open";
         assert_eq!(send("POST", REMOTE, open, true).await.0, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn controls_the_app_in_front() {
+        let (apps, done) = apps::tests::start("server-control").await;
+        let helpers = Helpers {
+            containers: "/nonexistent".into(),
+            apps,
+        };
+        let (app, token) = agent("any", REMOTE, "control", helpers);
+        let ask = async |path, body| request_with(app.clone(), "POST", REMOTE, path, &token, body).await;
+        let hello = r#"{"text":"hello"}"#;
+
+        assert_eq!(
+            ask("/v1/desktop/keys/up", "").await.0,
+            StatusCode::PRECONDITION_FAILED
+        );
+        ask("/v1/apps/org.gnome.Nautilus.desktop/open", "").await;
+        assert_eq!(ask("/v1/desktop/keys/down/200", "").await.0, StatusCode::OK);
+        assert_eq!(
+            ask("/v1/desktop/keys/delete", "").await.0,
+            StatusCode::BAD_REQUEST
+        );
+        // Not in this app
+        assert_eq!(
+            ask("/v1/desktop/type", hello).await.0,
+            StatusCode::PRECONDITION_FAILED
+        );
+        assert!(ask("/v1/desktop/close", "").await.1.contains("press-again"));
+
+        ask("/v1/apps/My%20Game.desktop/open", "").await;
+        assert_eq!(ask("/v1/desktop/type", hello).await.0, StatusCode::OK);
+        for wrong in [r#"{"text":""}"#, r#"{"text":"a\nb"}"#] {
+            assert_eq!(ask("/v1/desktop/type", wrong).await.0, StatusCode::BAD_REQUEST);
+        }
+        // Another app is in front now, so the first press for the files doesn't count
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        assert!(ask("/v1/desktop/close", "").await.1.contains("press-again"));
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        assert!(ask("/v1/desktop/close", "").await.1.contains("accepted"));
+        let done = done.lock().unwrap();
+        assert_eq!(done.iter().filter(|what| what.starts_with("down")).count(), 10);
+        assert_eq!(
+            done[11..],
+            [
+                "My Game.desktop",
+                "'hello' in My Game.desktop",
+                "close in My Game.desktop"
+            ]
+        );
     }
 }
