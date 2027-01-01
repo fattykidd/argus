@@ -10,11 +10,12 @@ mod configure;
 mod confirm;
 mod containers;
 mod docker;
+mod http;
 mod power;
 mod secrets;
 mod server;
 mod system;
-mod unix_http;
+mod wud;
 
 use std::path::Path;
 
@@ -23,8 +24,11 @@ use anyhow::{Result, bail};
 use crate::config::Config;
 use crate::docker::Docker;
 use crate::secrets::Secrets;
+use crate::wud::{Login, Wud};
 
 const CONFIG_FILE: &str = "/etc/argus/agent.toml";
+/// The login of What's Up Docker. Only root can read it, so the agent can't.
+const WUD_FILE: &str = "/etc/argus/wud.toml";
 const STATE_DIR: &str = "/var/lib/argus";
 
 #[tokio::main]
@@ -37,7 +41,7 @@ async fn main() -> Result<()> {
         .init();
 
     match std::env::args().nth(1).as_deref() {
-        Some("configure") => configure::run(Path::new(CONFIG_FILE)).await,
+        Some("configure") => configure::run(Path::new(CONFIG_FILE), Path::new(WUD_FILE)).await,
         Some("setup") => setup(),
         Some("run") => run().await,
         Some("run-containers") => run_containers().await,
@@ -63,10 +67,12 @@ async fn run() -> Result<()> {
 
 async fn run_containers() -> Result<()> {
     let config = Config::load(Path::new(CONFIG_FILE))?;
+    let wud = Login::load(Path::new(WUD_FILE))?.map(|login| Wud::new(&login));
     containers::serve(
         Path::new(containers::SOCKET),
         config.containers,
         Docker::default(),
+        wud,
     )
     .await
 }

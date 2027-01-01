@@ -56,7 +56,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Write a file that only its owner can read.
-fn write_private(path: &Path, text: &str) -> Result<()> {
+pub fn write_private(path: &Path, text: &str) -> Result<()> {
     if path.exists() {
         fs::remove_file(path)?;
     }

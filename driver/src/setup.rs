@@ -142,7 +142,7 @@ fn advice(error: &AgentError) -> String {
         AgentError::WrongFingerprint => "The PC answered, but its fingerprint is a different one.",
         AgentError::WrongToken => "The PC answered, but it refused the token.",
         AgentError::NotAllowed => {
-            "The PC answered, but this Remote isn't allowed to control it. Run this on the PC: sudo argus-agent configure"
+            "The PC answered, but this Remote isn't allowed to control it. Run this on the PC: sudo /usr/local/bin/argus-agent configure"
         }
         AgentError::Other(_) => "The agent had a problem. Look in its log: journalctl -u argus-agent",
     }

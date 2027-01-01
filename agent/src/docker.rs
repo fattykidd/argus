@@ -7,9 +7,11 @@ use anyhow::{Context, Result, bail};
 use hyper::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
-use crate::unix_http;
+use crate::http;
 
 const SOCKET: &str = "/var/run/docker.sock";
+/// The port WUD listens on inside its container
+const WUD_PORT: u16 = 3000;
 const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -18,16 +20,20 @@ pub enum ContainerAction {
     Start,
     Stop,
     Restart,
+    /// Install the update that WUD found.
+    Update,
 }
 
 impl ContainerAction {
-    pub const ALL: [Self; 3] = [Self::Start, Self::Stop, Self::Restart];
+    /// What Docker does by itself. An update takes WUD.
+    pub const BASIC: [Self; 3] = [Self::Start, Self::Stop, Self::Restart];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Start => "start",
             Self::Stop => "stop",
             Self::Restart => "restart",
+            Self::Update => "update",
         }
     }
 
@@ -46,6 +52,8 @@ pub struct Found {
     /// "3 days", while it runs.
     pub up_for: Option<String>,
     pub unhealthy: bool,
+    /// The port of this PC that leads to WUD, if this is WUD.
+    pub wud_port: Option<u16>,
 }
 
 #[derive(Deserialize)]
@@ -54,6 +62,16 @@ struct Listed {
     names: Vec<String>,
     state: String,
     status: String,
+    image: String,
+    #[serde(default)]
+    ports: Vec<Port>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Port {
+    private_port: u16,
+    public_port: Option<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -80,7 +98,7 @@ impl Docker {
 
     /// Every container, running or not, by name.
     pub async fn containers(&self) -> Result<Vec<Found>> {
-        let request = unix_http::send(&self.socket, Method::GET, "/containers/json?all=true");
+        let request = http::send_to_file(&self.socket, Method::GET, "/containers/json?all=true");
         let (code, body) = tokio::time::timeout(LIST_TIMEOUT, request)
             .await
             .context("Docker doesn't answer")??;
@@ -98,8 +116,11 @@ impl Docker {
         if !is_name(name) {
             bail!("{name:?} can't be a container");
         }
+        if !ContainerAction::BASIC.contains(&action) {
+            bail!("Docker can't {} a container", action.name());
+        }
         let path = format!("/containers/{name}/{}", action.name());
-        match unix_http::send(&self.socket, Method::POST, &path).await?.0 {
+        match http::send_to_file(&self.socket, Method::POST, &path).await?.0 {
             // "Not modified" means it was started or stopped already.
             StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED => Ok(()),
             code => bail!("Docker answered {code}"),
@@ -128,6 +149,11 @@ fn read(listed: Listed) -> Option<Found> {
             .then(|| up_for(&listed.status))
             .flatten(),
         unhealthy: listed.status.ends_with("(unhealthy)"),
+        wud_port: listed
+            .ports
+            .iter()
+            .filter(|port| port.private_port == WUD_PORT && listed.image.contains("getwud/wud"))
+            .find_map(|port| port.public_port),
         state: listed.state,
     })
 }
@@ -159,9 +185,11 @@ pub mod tests {
         let calls = Calls::default();
         let seen = calls.clone();
         let list = json!([
-            { "Names": ["/radarr"], "State": "exited", "Status": "Exited (0) 2 hours ago" },
-            { "Names": ["/web/db", "/jellyfin"], "State": "running", "Status": "Up 3 days (healthy)" },
-            { "Names": ["/adguardhome"], "State": "running", "Status": "Up About an hour (unhealthy)" },
+            { "Names": ["/radarr"], "State": "exited", "Image": "radarr",  "Status": "Exited (0) 2 hours ago" },
+            { "Names": ["/web/db", "/jellyfin"], "State": "running", "Image": "jellyfin", "Status": "Up 3 days (healthy)" },
+            { "Names": ["/adguardhome"], "State": "running", "Image": "adguard", "Status": "Up About an hour (unhealthy)" },
+            { "Names": ["/wud"], "State": "running", "Image": "ghcr.io/getwud/wud:latest", "Status": "Up 1 second",
+              "Ports": [{ "PrivatePort": 3000, "PublicPort": 3006 }] },
         ]);
         let app = Router::new()
             .route("/containers/json", get(async move || axum::Json(list)))
@@ -201,8 +229,11 @@ pub mod tests {
                 ("adguardhome", "running", Some("about an hour"), true),
                 ("jellyfin", "running", Some("3 days"), false),
                 ("radarr", "exited", None, false),
+                ("wud", "running", Some("1 second"), false),
             ]
         );
+        assert_eq!(found[3].wud_port, Some(3006));
+        assert_eq!(found[1].wud_port, None);
     }
 
     #[tokio::test]

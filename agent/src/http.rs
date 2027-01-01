@@ -1,0 +1,51 @@
+//! Sends requests to other services on this PC.
+
+use std::net::SocketAddr;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use http_body_util::{BodyExt, Empty};
+use hyper::body::Bytes;
+use hyper::{Method, Request, StatusCode, header};
+use hyper_util::rt::TokioIo;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpStream, UnixStream};
+
+type Answer = (StatusCode, Bytes);
+
+/// To a service that listens on a file, such as Docker.
+pub async fn send_to_file(socket: &Path, method: Method, path: &str) -> Result<Answer> {
+    let stream = UnixStream::connect(socket)
+        .await
+        .with_context(|| format!("can't reach {}", socket.display()))?;
+    send(stream, method, path, None).await
+}
+
+/// To a service that listens on a port. `login` is the whole Authorization header.
+pub async fn send_to_port(address: SocketAddr, method: Method, path: &str, login: &str) -> Result<Answer> {
+    let stream = TcpStream::connect(address)
+        .await
+        .with_context(|| format!("can't reach {address}"))?;
+    send(stream, method, path, Some(login)).await
+}
+
+async fn send(
+    stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    method: Method,
+    path: &str,
+    login: Option<&str>,
+) -> Result<Answer> {
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+    tokio::spawn(connection);
+
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost");
+    if let Some(login) = login {
+        request = request.header(header::AUTHORIZATION, login);
+    }
+    let response = sender.send_request(request.body(Empty::<Bytes>::new())?).await?;
+    let status = response.status();
+    Ok((status, response.into_body().collect().await?.to_bytes()))
+}

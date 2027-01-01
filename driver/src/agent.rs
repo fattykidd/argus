@@ -34,6 +34,17 @@ pub struct Container {
     pub busy: Option<ContainerAction>,
     /// What the PC's settings allow.
     pub actions: Vec<ContainerAction>,
+    /// `None` if it may not be updated, or if nothing is known about that.
+    pub has_update: Option<bool>,
+    /// Whether an update is being looked for.
+    #[serde(default)]
+    pub is_checking: bool,
+}
+
+impl Container {
+    pub fn may_update(&self) -> bool {
+        self.actions.contains(&ContainerAction::Update)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -42,16 +53,17 @@ pub enum ContainerAction {
     Start,
     Stop,
     Restart,
+    Update,
 }
 
 impl ContainerAction {
-    pub const ALL: [Self; 3] = [Self::Start, Self::Stop, Self::Restart];
-
+    /// "stop", as in "Press again to stop jellyfin"
     pub fn name(self) -> &'static str {
         match self {
             Self::Start => "start",
             Self::Stop => "stop",
             Self::Restart => "restart",
+            Self::Update => "update",
         }
     }
 }
@@ -138,6 +150,12 @@ impl Agent {
     pub async fn press_container(&self, name: &str, action: ContainerAction) -> Result<Press, AgentError> {
         let path = format!("v1/containers/{name}/{}", action.name());
         self.ask(Method::POST, &path).await
+    }
+
+    /// Look for updates of the containers. The list says when that's done.
+    pub async fn check_for_updates(&self) -> Result<(), AgentError> {
+        let _: Press = self.ask(Method::POST, "v1/containers/check").await?;
+        Ok(())
     }
 
     async fn ask<T: DeserializeOwned>(&self, method: Method, path: &str) -> Result<T, AgentError> {

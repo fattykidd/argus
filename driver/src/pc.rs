@@ -101,13 +101,47 @@ pub async fn add(
         containers.push((container.name.clone(), tile));
     }
 
+    let may_update = |c: &PcContainer| c.is_shown && c.actions.contains(&ContainerAction::Update);
+    let updates = if running.pc.containers.iter().any(may_update) {
+        Some(add_updates(&device, &running).await?)
+    } else {
+        None
+    };
+
     let tiles = Tiles {
         status,
         switch,
         containers,
+        updates,
     };
     tokio::spawn(follow(running, device.clone(), tiles));
     Ok(device)
+}
+
+/// A button that looks for updates, and a line that says what there is. Returns the line.
+async fn add_updates(device: &DeviceHandle, running: &Arc<Running>) -> Result<EntityHandle<Sensor>, Error> {
+    let (pc, id) = (&running.pc.name, &running.pc.id);
+    let line = device
+        .add_entity(
+            Sensor::entity(format!("sensor.{id}.updates"), format!("{pc}: updates"))
+                .with_device_class(SensorDeviceClass::Custom)
+                .with_custom_label("Updates")
+                .with_attributes(SensorUpdate::new().state(SensorState::On).value("Checking")),
+            NoCommands,
+        )
+        .await?;
+    let button = Button::entity(
+        format!("button.{id}.check-for-updates"),
+        format!("{pc}: Check for updates"),
+    )
+    .with_attributes(ButtonState::Available);
+    let running = running.clone();
+    let handler = move |_: EntityHandle<Button>, _: ButtonCommand| {
+        let running = running.clone();
+        async move { running.check_for_updates().await }
+    };
+    device.add_entity(button, handler).await?;
+    Ok(line)
 }
 
 /// A status line for the container, and a button for everything the PC allows. Returns the
@@ -132,6 +166,7 @@ async fn add_container(
             ContainerAction::Start => "Start",
             ContainerAction::Stop => "Stop",
             ContainerAction::Restart => "Restart",
+            ContainerAction::Update => "Update",
         };
         let button = Button::entity(
             format!("button.{id}.container.{name}.{}", action.name()),
@@ -154,6 +189,7 @@ struct Tiles {
     switch: EntityHandle<Switch>,
     /// By the name of the container
     containers: Vec<(String, EntityHandle<Sensor>)>,
+    updates: Option<EntityHandle<Sensor>>,
 }
 
 impl Tiles {
@@ -172,6 +208,10 @@ impl Tiles {
         for (name, tile) in &self.containers {
             let text = running.containers().text(name, now);
             tile.update(line(text)).await?;
+        }
+        if let Some(updates) = &self.updates {
+            let text = running.containers().updates_text();
+            updates.update(line(text)).await?;
         }
         Ok(())
     }
@@ -234,6 +274,18 @@ impl Running {
         })?;
         info!("{verb} {name} on {pc}: {answer:?}");
         self.containers().pressed(name, action, answer, Instant::now());
+        self.look_now.notify_one();
+        Ok(())
+    }
+
+    async fn check_for_updates(&self) -> Result<(), CommandError> {
+        let pc = &self.pc.name;
+        self.agent.check_for_updates().await.map_err(|error| {
+            warn!("can't check {pc} for updates: {error}");
+            refusal(&error)
+        })?;
+        info!("checking {pc} for updates");
+        self.containers().checking();
         self.look_now.notify_one();
         Ok(())
     }

@@ -1,5 +1,5 @@
 # Settings for the Argus agent. The easy way to change them:
-#   sudo argus-agent configure
+#   sudo /usr/local/bin/argus-agent configure
 
 # The address and port to listen on.
 listen = "0.0.0.0:9180"

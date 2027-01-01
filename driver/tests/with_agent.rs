@@ -1,7 +1,8 @@
 //! The whole way: a pretend Remote, this driver, and a real agent.
 //!
 //! Needs a running agent that allows only restart, so that nothing gets turned off, and the
-//! containers jellyfin (everything) and one more. The test restarts jellyfin, so use a pretend one:
+//! containers jellyfin (everything) and one more. The test restarts and updates jellyfin, so use
+//! a pretend Docker and WUD, where a check finds an update for jellyfin:
 //!
 //!   ARGUS_TOKEN=... ARGUS_FINGERPRINT=... cargo test -p argus-driver -- --ignored
 
@@ -107,15 +108,18 @@ async fn a_remote_controls_a_pc() {
     assert_eq!(
         ids,
         [
+            "button.test-pc.check-for-updates",
             "button.test-pc.container.jellyfin.restart",
             "button.test-pc.container.jellyfin.start",
             "button.test-pc.container.jellyfin.stop",
+            "button.test-pc.container.jellyfin.update",
             "button.test-pc.power-off",
             "button.test-pc.power-on",
             "button.test-pc.restart",
             "button.test-pc.sleep",
             "sensor.test-pc.container.jellyfin",
             "sensor.test-pc.status",
+            "sensor.test-pc.updates",
             "switch.test-pc.power",
         ]
     );
@@ -147,6 +151,21 @@ async fn a_remote_controls_a_pc() {
     assert_eq!(press(&mut remote, restart, "push").await, 200);
     expect_status(&mut remote, "Restarting").await;
     expect_status(&mut remote, "Running, 1 second").await;
+
+    // Look for updates, then install the one there is.
+    assert_eq!(
+        press(&mut remote, "button.test-pc.check-for-updates", "push").await,
+        200
+    );
+    expect_status(&mut remote, "Checking").await;
+    expect_status(&mut remote, "1 update ready").await;
+    let update = "button.test-pc.container.jellyfin.update";
+    assert_eq!(press(&mut remote, update, "push").await, 200);
+    expect_status(&mut remote, "Press again to update jellyfin").await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(press(&mut remote, update, "push").await, 200);
+    expect_status(&mut remote, "Updating").await;
+    expect_status(&mut remote, "Up to date").await;
 
     // Turned off in the agent's settings
     assert_eq!(press(&mut remote, "button.test-pc.sleep", "push").await, 503);

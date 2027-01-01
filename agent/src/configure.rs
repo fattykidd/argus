@@ -1,27 +1,29 @@
 //! `argus-agent configure`: asks what a Remote may do here, and saves the answers.
 
+use std::collections::HashMap;
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use inquire::validator::Validation;
-use inquire::{Confirm, InquireError, MultiSelect, Text};
+use inquire::{Confirm, InquireError, MultiSelect, Password, PasswordDisplayMode, Text};
 
 use crate::config::Config;
 use crate::containers::Allowed;
 use crate::docker::{ContainerAction, Docker, Found};
 use crate::power::Action;
+use crate::wud::{Known, Login, Wud};
 
 const KEYS: &str = "up and down to move, space to tick, enter to go on";
 /// Stopping one of these can take the internet down with it, so suggest restart only.
 const KEEPS_THE_INTERNET_UP: [&str; 4] = ["adguard", "pihole", "pi-hole", "unbound"];
 
-pub async fn run(path: &Path) -> Result<()> {
+pub async fn run(path: &Path, wud_path: &Path) -> Result<()> {
     if std::fs::metadata("/proc/self")?.uid() != 0 {
-        bail!("run this with sudo: sudo argus-agent configure");
+        bail!("run this with sudo: sudo /usr/local/bin/argus-agent configure");
     }
     let old = Config::load(path)?;
     let docker = Docker::default();
@@ -35,7 +37,9 @@ pub async fn run(path: &Path) -> Result<()> {
         None
     };
 
-    let new = match ask(&old, found.as_deref()) {
+    let login = Login::load(wud_path)?;
+
+    let (new, login) = match ask(&old, found.as_deref(), login).await {
         Ok(Some(new)) => new,
         Ok(None) | Err(InquireError::OperationCanceled | InquireError::OperationInterrupted) => {
             println!("Nothing was changed.");
@@ -44,6 +48,9 @@ pub async fn run(path: &Path) -> Result<()> {
         Err(InquireError::NotTTY) => bail!("this asks questions, so run it in a terminal"),
         Err(error) => return Err(error.into()),
     };
+    if let Some(login) = login {
+        login.save(wud_path)?;
+    }
     new.save(path)?;
     restart(&new)?;
     println!(
@@ -54,18 +61,23 @@ pub async fn run(path: &Path) -> Result<()> {
 }
 
 /// Ask everything. `None` means the answers were not to be saved.
-fn ask(old: &Config, found: Option<&[Found]>) -> Result<Option<Config>, InquireError> {
+async fn ask(
+    old: &Config,
+    found: Option<&[Found]>,
+    mut login: Option<Login>,
+) -> Result<Option<(Config, Option<Login>)>, InquireError> {
     let mut new = old.clone();
     new.allowed = ask_addresses(&old.allowed)?;
     new.power = ask_power(&old.power)?;
     if let Some(found) = found {
         new.containers = ask_containers(&old.containers, found)?;
+        login = ask_updates(&mut new.containers, &old.containers, found, login).await?;
     }
     println!("\n{}", summary(&new));
     let save = Confirm::new("Save this, and restart the agent?")
         .with_default(true)
         .prompt()?;
-    Ok(save.then_some(new))
+    Ok(save.then_some((new, login)))
 }
 
 /// A line to tick: what it stands for, and how it reads.
@@ -191,6 +203,89 @@ fn ask_containers(old: &Allowed, found: &[Found]) -> Result<Allowed, InquireErro
     Ok(rights(chosen, &restart_only))
 }
 
+/// Which of the containers may be updated. That needs WUD, and its login.
+async fn ask_updates(
+    containers: &mut Allowed,
+    old: &Allowed,
+    found: &[Found],
+    mut login: Option<Login>,
+) -> Result<Option<Login>, InquireError> {
+    let port = found.iter().find_map(|container| container.wud_port);
+    if containers.is_empty() || (port.is_none() && login.is_none()) {
+        return Ok(login);
+    }
+    let lines = containers
+        .keys()
+        .map(|name| {
+            let choice = Choice {
+                value: name.clone(),
+                label: name.clone(),
+            };
+            let could = |actions: &Vec<_>| actions.contains(&ContainerAction::Update);
+            (choice, old.get(name).is_some_and(could))
+        })
+        .collect();
+    let chosen = tick("Which of these may they update, through What's Up Docker?", lines)?;
+    if chosen.is_empty() {
+        return Ok(login);
+    }
+
+    let (known, updater) = loop {
+        let attempt = match login.take() {
+            Some(login) => login,
+            None => ask_login(port)?,
+        };
+        let wud = Wud::new(&attempt);
+        match known_and_updater(&wud).await {
+            Ok(answer) => {
+                login = Some(attempt);
+                break answer;
+            }
+            Err(error) => println!("That didn't work: {error:#}.\n"),
+        }
+    };
+    let by_itself: Vec<_> = chosen
+        .iter()
+        .filter(|name| known.get(*name).is_some_and(|known| known.updates_itself))
+        .map(String::as_str)
+        .collect();
+    if !by_itself.is_empty() {
+        println!(
+            "\nWUD also updates these by itself: {}.\n\
+             To decide that yourself, add this label to them in their compose file:\n  \
+             wud.trigger.exclude={updater}\n",
+            by_itself.join(", ")
+        );
+    }
+    for name in chosen {
+        containers.entry(name).or_default().push(ContainerAction::Update);
+    }
+    Ok(login)
+}
+
+/// What WUD knows, and what it calls the part that installs updates.
+async fn known_and_updater(wud: &Wud) -> Result<(HashMap<String, Known>, String)> {
+    Ok((wud.known().await?, wud.updater().await?.id))
+}
+
+fn ask_login(port: Option<u16>) -> Result<Login, InquireError> {
+    let port: u16 = match port {
+        Some(port) => port,
+        None => inquire::CustomType::new("The port of What's Up Docker on this PC:").prompt()?,
+    };
+    Ok(Login {
+        address: SocketAddr::from(([127, 0, 0, 1], port)),
+        user: Text::new("Your user name for What's Up Docker:")
+            .with_help_message("leave it empty if it has no login")
+            .prompt()?,
+        password: Password::new("And the password:")
+            .with_display_mode(PasswordDisplayMode::Masked)
+            .with_help_message("kept in a file that only root can read")
+            .without_confirmation()
+            .prompt()?,
+    })
+}
+
 /// The containers there are, and those in the settings that are gone now.
 fn container_lines(old: &Allowed, found: &[Found]) -> Vec<(Choice<String>, bool)> {
     let here = found.iter().map(|c| (c.name.clone(), c.state.as_str()));
@@ -210,7 +305,9 @@ fn container_lines(old: &Allowed, found: &[Found]) -> Vec<(Choice<String>, bool)
 fn suggests_restart_only(old: &Allowed, name: &str) -> bool {
     match old.get(name) {
         // Also for a mix that was written by hand: never suggest more than there was.
-        Some(actions) => !ContainerAction::ALL.iter().all(|action| actions.contains(action)),
+        Some(actions) => !ContainerAction::BASIC
+            .iter()
+            .all(|action| actions.contains(action)),
         None => KEEPS_THE_INTERNET_UP
             .iter()
             .any(|known| name.to_lowercase().contains(known)),
@@ -224,7 +321,7 @@ fn rights(chosen: Vec<String>, restart_only: &[String]) -> Allowed {
             let actions = if restart_only.contains(&name) {
                 vec![ContainerAction::Restart]
             } else {
-                ContainerAction::ALL.to_vec()
+                ContainerAction::BASIC.to_vec()
             };
             (name, actions)
         })
@@ -300,14 +397,15 @@ mod tests {
             state: state.to_owned(),
             up_for: None,
             unhealthy: false,
+            wud_port: None,
         }
     }
 
     #[test]
     fn shows_the_current_choices() {
         let old = Allowed::from([
-            ("jellyfin".to_owned(), ContainerAction::ALL.to_vec()),
-            ("old-one".to_owned(), ContainerAction::ALL.to_vec()),
+            ("jellyfin".to_owned(), ContainerAction::BASIC.to_vec()),
+            ("old-one".to_owned(), ContainerAction::BASIC.to_vec()),
         ]);
         let lines: Vec<_> =
             container_lines(&old, &[found("homepage", "running"), found("jellyfin", "exited")])
@@ -327,8 +425,8 @@ mod tests {
     #[test]
     fn suggests_the_safe_choice() {
         let old = Allowed::from([
-            ("jellyfin".to_owned(), ContainerAction::ALL.to_vec()),
-            ("adguard-two".to_owned(), ContainerAction::ALL.to_vec()),
+            ("jellyfin".to_owned(), ContainerAction::BASIC.to_vec()),
+            ("adguard-two".to_owned(), ContainerAction::BASIC.to_vec()),
             ("by-hand".to_owned(), vec![ContainerAction::Start]),
         ]);
         assert!(suggests_restart_only(&old, "AdGuardHome"));

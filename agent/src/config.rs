@@ -56,7 +56,7 @@ impl Config {
     fn to_toml(&self) -> Result<String> {
         let mut text = format!(
             "# Settings for the Argus agent. The easy way to change them:\n\
-             #   sudo argus-agent configure\n\
+             #   sudo /usr/local/bin/argus-agent configure\n\
              # After a change by hand: sudo systemctl restart argus-agent argus-containers\n\
              \n\
              # The address and port to listen on.\n\
@@ -72,7 +72,7 @@ impl Config {
             value(&self.power)?,
         );
         if !self.containers.is_empty() {
-            text += "\n# The containers they may control: \"start\", \"stop\", \"restart\". No others.\n[containers]\n";
+            text += "\n# The containers they may control: \"start\", \"stop\", \"restart\", \"update\". No others.\n[containers]\n";
             for (name, actions) in &self.containers {
                 writeln!(text, "{} = {}", value(name)?, value(actions)?)?;
             }
@@ -139,7 +139,7 @@ mod tests {
         config.power = vec![Action::Restart, Action::PowerOff];
         config
             .containers
-            .insert("uc-intg.hyperion_1".to_owned(), ContainerAction::ALL.to_vec());
+            .insert("uc-intg.hyperion_1".to_owned(), ContainerAction::BASIC.to_vec());
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
         let old = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();

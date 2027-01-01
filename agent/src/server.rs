@@ -77,6 +77,7 @@ fn router(config: Config, secrets: Secrets, helper: &Path) -> Router {
         .route("/v1/status", get(status))
         .route("/v1/power/{action}", post(press_power))
         .route("/v1/containers", get(list_containers))
+        .route("/v1/containers/check", post(check_for_updates))
         .route("/v1/containers/{name}/{action}", post(press_container))
         .with_state(controls)
         .fallback(async || StatusCode::NOT_FOUND)
@@ -152,7 +153,27 @@ async fn list_containers(State(controls): State<Arc<Controls>>) -> Result<Respon
     Ok(([(header::CONTENT_TYPE, "application/json")], list).into_response())
 }
 
-/// One press of start, stop or restart for a container.
+/// Look for updates of the containers. Harmless, so one press is enough.
+async fn check_for_updates(
+    State(controls): State<Arc<Controls>>,
+    ConnectInfo(caller): ConnectInfo<SocketAddr>,
+) -> Result<Json<Press>, StatusCode> {
+    let address = caller.ip().to_canonical();
+    if !containers::may_update(&controls.containers) {
+        warn!("refused {address}: updates are not turned on in the settings");
+        return Err(StatusCode::FORBIDDEN);
+    }
+    info!("{address} asked to check for updates");
+    containers::ask_to_check(&controls.helper)
+        .await
+        .map_err(|error| {
+            warn!("can't check for updates: {error:#}");
+            StatusCode::BAD_GATEWAY
+        })?;
+    Ok(Json(Press::Accepted))
+}
+
+/// One press of start, stop, restart or update for a container.
 async fn press_container(
     State(controls): State<Arc<Controls>>,
     ConnectInfo(caller): ConnectInfo<SocketAddr>,

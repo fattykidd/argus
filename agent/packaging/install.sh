@@ -41,4 +41,4 @@ echo "The Argus agent is running."
 if [ "$first" = yes ]; then
     echo "$pairing"
 fi
-echo "To change what a Remote may do here: sudo argus-agent configure"
+echo "To change what a Remote may do here: sudo /usr/local/bin/argus-agent configure"

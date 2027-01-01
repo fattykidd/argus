@@ -4,8 +4,9 @@ After=docker.service
 
 [Service]
 ExecStart=/usr/local/bin/argus-agent run-containers
-# Docker only listens to root. In return this helper has no network at all, and answers
-# nobody but the agent, through a file that only the agent's group can open.
+# Docker only listens to root. In return this helper answers nobody but the agent, through a
+# file that only the agent's group can open. It talks to What's Up Docker on this PC, and the
+# rest of the network is out of its reach.
 User=root
 Group=argus
 RuntimeDirectory=argus
@@ -15,8 +16,9 @@ Restart=on-failure
 RestartSec=5
 
 # Everything below takes away what the helper doesn't need.
-PrivateNetwork=yes
-RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict
