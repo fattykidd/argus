@@ -6,7 +6,7 @@
   },
   "icon": "uc:integration",
   "description": {
-    "en": "Check on your Linux PCs, wake them, and put them to sleep, restart them or turn them off."
+    "en": "Check on your Linux PCs, wake them, turn them off, and control their apps and containers."
   },
   "developer": {
     "name": "fattykidd",
@@ -25,7 +25,7 @@
         "field": {
           "label": {
             "value": {
-              "en": "Install the Argus agent on the PC, and add this Remote's address to the allowed list in /etc/argus/agent.toml. Have the token and the fingerprint ready. The PC must be on."
+              "en": "Install the Argus agent on the PC, and allow this Remote's address in its settings. Have the token and the fingerprint ready. The PC must be on."
             }
           }
         }

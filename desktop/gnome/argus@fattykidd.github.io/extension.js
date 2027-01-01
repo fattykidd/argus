@@ -63,6 +63,7 @@ const KEYS = {
     'backspace': [Clutter.KEY_BackSpace],
     'next-field': [Clutter.KEY_Tab],
     'previous-field': [Clutter.KEY_Shift_L, Clutter.KEY_Tab],
+    'next-section': [Clutter.KEY_F6],
     'find': [Clutter.KEY_Control_L, Clutter.KEY_f],
 };
 

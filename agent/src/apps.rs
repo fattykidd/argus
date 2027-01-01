@@ -125,6 +125,8 @@ pub enum Key {
     Backspace,
     NextField,
     PreviousField,
+    /// From the address bar to the page, for example
+    NextSection,
     Find,
 }
 
@@ -143,6 +145,7 @@ impl Key {
             Self::Backspace => "backspace",
             Self::NextField => "next-field",
             Self::PreviousField => "previous-field",
+            Self::NextSection => "next-section",
             Self::Find => "find",
         }
     }

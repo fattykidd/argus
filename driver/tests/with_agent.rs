@@ -29,15 +29,21 @@ fn page(token: &str, fingerprint: &str) -> [(&'static str, String); 3] {
     ]
 }
 
+async fn empty_store() -> DeviceStore<Pc> {
+    let file = std::env::temp_dir().join(format!("argus-empty-{}.json", std::process::id()));
+    DeviceStore::with(ConfigStore::at(file)).await.unwrap()
+}
+
 /// Go through the setup page, with mistakes first.
 async fn pair() -> Pc {
+    let setup = PcSetup::new(empty_store().await);
     let (token, fingerprint) = details();
     let script = SetupScript::new()
         .answer("connection", page(&token, "not a fingerprint"))
         .answer("connection", page(&token, &"0f".repeat(32)))
         .answer("connection", page("wrong", &fingerprint))
         .answer("connection", page(&token, &fingerprint));
-    let pc = PcSetup.pair(&mut script.ui(), ()).await.unwrap();
+    let pc = setup.pair(&mut script.ui(), ()).await.unwrap();
 
     let shown = script.shown();
     let errors: Vec<_> = shown
@@ -51,7 +57,7 @@ async fn pair() -> Pc {
     // The next page lists the containers the PC allows. Pick one of the two.
     assert!(pc.containers.iter().all(|container| !container.is_shown));
     let picked = InputValues::from_iter([("containers.jellyfin".to_owned(), "true".to_owned())]);
-    PcSetup.apply_settings("containers", pc, &picked).await.unwrap()
+    setup.apply_settings("containers", pc, &picked).await.unwrap()
 }
 
 async fn press(remote: &mut TestRemote, entity: &str, command: &str) -> Value {
@@ -77,6 +83,7 @@ async fn expect_status(remote: &mut TestRemote, text: &str) {
 #[ignore = "needs a running agent"]
 async fn the_setup_changes_a_stored_pc() {
     let (token, fingerprint) = details();
+    let beszel = |name| std::env::var(format!("BESZEL_{name}")).unwrap_or_default();
     let old = json!({
         "id": "test-pc", "name": "Server", "address": format!("{ADDRESS}:9180"), "token": token,
         "fingerprint": fingerprint, "mac_addresses": [],
@@ -89,7 +96,7 @@ async fn the_setup_changes_a_stored_pc() {
     let metadata = DriverMetadata::from_json(include_str!("../driver.json"))
         .unwrap()
         .with_version("0.0.0");
-    let flow = DeviceSetupFlow::new(PcSetup, pcs.clone()).without_address_entry();
+    let flow = DeviceSetupFlow::new(PcSetup::new(pcs.clone()), pcs.clone()).without_address_entry();
     let integration = Integration::builder(metadata)
         .setup(flow)
         .listen(([127, 0, 0, 1], 0))
@@ -135,6 +142,12 @@ async fn the_setup_changes_a_stored_pc() {
                     "fingerprint": fingerprint,
                     "name": "Server",
                     "containers.jellyfin": "true",
+                    // Without these there's no Beszel, which is fine too.
+                    "beszel-address": beszel("ADDRESS"),
+                    "beszel-email": beszel("EMAIL"),
+                    "beszel-password": beszel("PASSWORD"),
+                    "system": page.items("system").first().unwrap_or(&""),
+                    "readings.fullest-drive": "true",
                 }))
                 .await
                 .unwrap();
@@ -144,6 +157,12 @@ async fn the_setup_changes_a_stored_pc() {
         let entities = entities["msg_data"]["available_entities"].to_string();
         assert!(entities.contains(".container.jellyfin.update"), "{entities}");
         assert!(!entities.contains("adguardhome"), "{entities}");
+        let has_beszel = !beszel("ADDRESS").is_empty();
+        assert_eq!(
+            entities.contains(".beszel.fullest-drive"),
+            has_beszel,
+            "{entities}"
+        );
     }
     std::fs::remove_file(file).ok();
 }

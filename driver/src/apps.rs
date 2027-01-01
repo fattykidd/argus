@@ -137,8 +137,9 @@ impl Screen {
                 self.keys.push(key);
             }
             let fields = vec![
-                (key("PREVIOUS_FIELD", "Previous field", "previous-field"), 3),
-                (key("NEXT_FIELD", "Next field", "next-field"), 3),
+                (key("PREVIOUS_FIELD", "Previous field", "previous-field"), 2),
+                (key("NEXT_FIELD", "Next field", "next-field"), 2),
+                (key("NEXT_SECTION", "Next section", "next-section"), 2),
             ];
             page = self.row(page, 3, fields);
             y = 4;
@@ -454,6 +455,7 @@ mod tests {
             apps: (0..14).map(|number| app(&format!("App {number}"))).collect(),
             can_press,
             can_type,
+            beszel: None,
         }
     }
 
@@ -461,8 +463,8 @@ mod tests {
     fn has_only_the_pages_that_are_allowed() {
         for (can_press, can_type, pages, keys, buttons) in [
             (false, false, 3, 17, 2),
-            (true, false, 3, 26, 8),
-            (true, true, 5, 75, 8),
+            (true, false, 3, 27, 8),
+            (true, true, 5, 76, 8),
         ] {
             let screen = Screen::new(&pc(can_press, can_type));
             assert_eq!(

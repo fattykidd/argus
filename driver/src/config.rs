@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ucr_integration::config::DeviceConfig;
 
 use crate::agent::ContainerAction;
+use crate::beszel::{Hub, Kind};
 
 /// The port the agent listens on, unless it was changed.
 const PORT: u16 = 9180;
@@ -30,6 +31,26 @@ pub struct Pc {
     pub can_press: bool,
     #[serde(default)]
     pub can_type: bool,
+    /// The same PC in Beszel, if it's followed there.
+    #[serde(default)]
+    pub beszel: Option<Beszel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Beszel {
+    pub hub: Hub,
+    /// The PCs the hub had when it was last set up.
+    pub systems: Vec<BeszelSystem>,
+    /// The id of this one
+    pub system: String,
+    /// What was picked for the Remote.
+    pub shown: Vec<Kind>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeszelSystem {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

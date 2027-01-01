@@ -13,7 +13,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let signal = ShutdownSignal::new();
 
     let pcs = DeviceStore::<Pc>::open("pcs.json").await?;
-    let flow = DeviceSetupFlow::new(PcSetup, pcs.clone())
+    let flow = DeviceSetupFlow::new(PcSetup::new(pcs.clone()), pcs.clone())
         .without_address_entry()
         .with_log_level(log);
 

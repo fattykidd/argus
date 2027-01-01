@@ -15,7 +15,8 @@ use ucr_integration::{DeviceConnection, DeviceHandle, Error, IntegrationHandle};
 
 use crate::agent::{Action, Agent, AgentError, ContainerAction};
 use crate::apps::{self, Apps, Screen};
-use crate::config::{Pc, PcApp, PcContainer};
+use crate::beszel::{Connection, Kind};
+use crate::config::{Beszel, Pc, PcApp, PcContainer};
 use crate::containers::Containers;
 use crate::display::Display;
 use crate::pin::Fingerprint;
@@ -24,6 +25,9 @@ use crate::wake::wake;
 /// How often to ask the agent, normally and while something is going on.
 const CALM: Duration = Duration::from_secs(10);
 const BUSY: Duration = Duration::from_secs(1);
+/// How often to ask Beszel, which has something new every minute, and when asking is no use.
+const BESZEL: Duration = Duration::from_secs(20);
+const BESZEL_REFUSED: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy)]
 enum Press {
@@ -125,6 +129,12 @@ pub async fn add(
         Some(add_apps(&device, &running).await?)
     };
 
+    if let Some(beszel) = running.pc.beszel.clone().filter(|b| !b.shown.is_empty()) {
+        let readings = add_readings(&device, &running.pc, &beszel).await?;
+        let connection = Connection::new(beszel.hub.clone())?;
+        tokio::spawn(follow_beszel(beszel, connection, device.clone(), readings));
+    }
+
     let tiles = Tiles {
         status,
         switch,
@@ -164,6 +174,61 @@ async fn add_apps(device: &DeviceHandle, running: &Arc<Running>) -> Result<Entit
     };
     device.add_entity(screen, handler).await?;
     Ok(line)
+}
+
+/// A line for everything that was picked from Beszel.
+async fn add_readings(
+    device: &DeviceHandle,
+    pc: &Pc,
+    beszel: &Beszel,
+) -> Result<Vec<(Kind, EntityHandle<Sensor>)>, Error> {
+    let mut readings = Vec::new();
+    for &kind in &beszel.shown {
+        let id = format!("sensor.{}.beszel.{}", pc.id, kind.id());
+        let tile = Sensor::entity(id, format!("{}: {}", pc.name, kind.label()))
+            .with_device_class(SensorDeviceClass::Custom)
+            .with_custom_label(kind.label())
+            .with_attributes(SensorUpdate::new().state(SensorState::On).value("Checking"));
+        readings.push((kind, device.add_entity(tile, NoCommands).await?));
+    }
+    Ok(readings)
+}
+
+/// Keep them true for as long as a Remote shows them. On its own, so that a slow hub doesn't hold
+/// up the buttons.
+async fn follow_beszel(
+    beszel: Beszel,
+    mut connection: Connection,
+    device: DeviceHandle,
+    readings: Vec<(Kind, EntityHandle<Sensor>)>,
+) -> Result<(), Error> {
+    let with_graphics_card = beszel.shown.contains(&Kind::GraphicsCard);
+    let mut wanted = device.wanted();
+    let mut last_problem = None;
+    loop {
+        wanted.wait_for(true).await?;
+        let answer = connection.system(&beszel.system, with_graphics_card).await;
+        for (kind, tile) in &readings {
+            let text = match &answer {
+                Ok(system) => system.text(*kind),
+                Err(error) => error.text().to_owned(),
+            };
+            tile.update(SensorUpdate::new().state(SensorState::On).value(text))
+                .await?;
+        }
+        let problem = answer.err();
+        if problem != last_problem
+            && let Some(error) = &problem
+        {
+            warn!("can't read Beszel: {error}");
+        }
+        let needs_someone = problem.as_ref().is_some_and(|error| error.needs_someone());
+        last_problem = problem;
+        tokio::select! {
+            () = tokio::time::sleep(if needs_someone { BESZEL_REFUSED } else { BESZEL }) => {}
+            released = wanted.released() => released?,
+        }
+    }
 }
 
 /// A button that looks for updates, and a line that says what there is. Returns the line.

@@ -2,6 +2,7 @@
 
 pub mod agent;
 mod apps;
+pub mod beszel;
 pub mod config;
 mod containers;
 mod display;

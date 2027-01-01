@@ -24,7 +24,7 @@ What the agent can do so far:
 | `POST /v1/apps/{id}/open` | Opens one, or brings it to the front. In front already? Then its next window |
 | `POST /v1/desktop/windows/{next or previous}` | Goes to another window of the app in front |
 | `POST /v1/desktop/close` | Closes the window in front, on the second press within 5 seconds |
-| `POST /v1/desktop/keys/{key}` | Presses an arrow, Enter, Escape, Back, Tab, Backspace or Find in the app in front |
+| `POST /v1/desktop/keys/{key}` | Presses an arrow, Enter, Escape, Back, Tab, F6, Backspace or Find in the app in front |
 | `POST /v1/desktop/type` | Types a text in the app in front: `{"text": "hello"}` |
 
 Everything except the status is off until you allow it, with `sudo /usr/local/bin/argus-agent configure` on the PC.
@@ -46,6 +46,8 @@ Everything except the status is off until you allow it, with `sudo /usr/local/bi
 - Keys and typing each have a switch of their own. They only work in the apps you allow, while one of those is in front, and
   never in a terminal. What was typed isn't logged. Whoever can type in an app can do most of what you can do in it, so
   leave it off for programming tools with a terminal inside, and don't type passwords this way.
+- Beszel is only looked at, with an account of its own that can't change anything. The Remote keeps that login, as it keeps
+  the token.
 - What a Remote may do can only be changed on the PC itself, with sudo.
 - Every press and every refused request is logged: `journalctl -u argus-agent -u argus-containers`.
 
@@ -135,11 +137,38 @@ On GNOME, log out and back in once after the install, and turn the extension on:
 gnome-extensions enable argus@fattykidd.github.io
 ```
 
+In many apps, such as a browser, **Next section** (F6) jumps from the address bar to the page and back.
+
+### Readings from Beszel
+
+[Beszel](https://github.com/henrygd/beszel) knows how a PC is doing. If you have it, the setup of the driver asks for its
+address and login, and which of these you want on the Remote:
+
+| Tile | Says |
+|---|---|
+| Processor, Memory | `12 %` |
+| Temperature | `54 °C` |
+| Graphics card | `8 %, 47 °C` |
+| Network | `2.4 MB/s`, up and down together |
+| System drive | `38 % full` |
+| Fullest drive | `Movies4 is 94 % full` |
+| System updates | `12 ready, 3 for security` |
+| Services | `None failed` |
+| All containers | `38 running`, or how many have a problem |
+
+Make an account for it in Beszel, with the role **readonly** and **Verified** turned on, and share your PCs with it. The
+driver asks the hub itself, so nothing has to be installed on the PCs. While a PC is off, the drives and updates keep
+their last figure, and the rest says so.
+
+With an `http` address the password goes over your network unencrypted, like when you log in to Beszel yourself. An
+`https` address needs a certificate from a known authority.
+
 To wake a PC, Wake-on-LAN has to be on in its network settings (`ethtool` shows `Wake-on: g`) and in its BIOS. On ASUS
 boards that's **Advanced > APM Configuration > Power On By PCI-E**.
 
 ## Credits
 
+The readings come from [Beszel](https://github.com/henrygd/beszel) by Henry Dollman (henrygd).
 Container updates are the work of [What's Up Docker](https://github.com/getwud/wud).
 The idea comes from [uc-intg-htpc](https://github.com/mase1981/uc-intg-htpc) by Meir Miyara (mase1981).
 The driver is built with Unfolded Circle's [Rust SDK](https://github.com/unfoldedcircle/integration-rust-sdk).

@@ -252,7 +252,7 @@ async fn answer<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, Agent
 }
 
 /// A text as one part of a path, whatever is in it.
-fn encode(text: &str) -> String {
+pub fn encode(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => char::from(byte).to_string(),
