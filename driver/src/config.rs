@@ -22,6 +22,18 @@ pub struct Pc {
     /// The containers the PC allowed when it was last set up.
     #[serde(default)]
     pub containers: Vec<PcContainer>,
+    /// The apps the PC allowed then.
+    #[serde(default)]
+    pub apps: Vec<PcApp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PcApp {
+    /// The name of the app's file on the PC
+    pub id: String,
+    pub name: String,
+    /// Whether it was picked for the Remote.
+    pub is_shown: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

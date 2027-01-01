@@ -16,7 +16,7 @@ name=argus-agent-$version
 folder=target/dist/$name
 rm -rf "$folder"
 mkdir -p "$folder"
-cp "target/$target/release/argus-agent" agent/packaging/* "$folder/"
+cp -r "target/$target/release/argus-agent" agent/packaging/* desktop/gnome/argus@* "$folder/"
 
 archive=target/dist/$name-x86_64.tar.gz
 tar -czf "$archive" -C target/dist "$name"

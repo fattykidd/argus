@@ -1,7 +1,7 @@
 //! The web server: who gets in, and what they can ask for.
 
 use std::net::{IpAddr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ use axum_server::Handle;
 use axum_server::tls_rustls::RustlsConfig;
 use tracing::{info, warn};
 
+use crate::apps::{self, Apps, Desktop};
 use crate::config::Config;
 use crate::confirm::{Confirmation, Press};
 use crate::containers::{self, Allowed};
@@ -33,9 +34,16 @@ struct Guard {
 struct Controls {
     power: Vec<Action>,
     containers: Allowed,
-    /// The socket of the containers helper.
-    helper: PathBuf,
+    apps: Apps,
+    helpers: Helpers,
     confirmation: Confirmation<Wanted>,
+}
+
+/// The sockets of the helpers.
+#[derive(Clone)]
+struct Helpers {
+    containers: PathBuf,
+    apps: PathBuf,
 }
 
 #[derive(Debug, PartialEq)]
@@ -48,7 +56,11 @@ pub async fn serve(config: Config, secrets: Secrets) -> Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let tls = RustlsConfig::from_pem_file(&secrets.certificate, &secrets.key).await?;
     let listen = config.listen;
-    let app = router(config, secrets, Path::new(containers::SOCKET));
+    let helpers = Helpers {
+        containers: containers::SOCKET.into(),
+        apps: apps::SOCKET.into(),
+    };
+    let app = router(config, secrets, helpers);
 
     let handle = Handle::new();
     tokio::spawn(stop_on_signal(handle.clone()));
@@ -61,7 +73,7 @@ pub async fn serve(config: Config, secrets: Secrets) -> Result<()> {
     Ok(())
 }
 
-fn router(config: Config, secrets: Secrets, helper: &Path) -> Router {
+fn router(config: Config, secrets: Secrets, helpers: Helpers) -> Router {
     let guard = Arc::new(Guard {
         allowed: config.allowed,
         secrets,
@@ -69,7 +81,8 @@ fn router(config: Config, secrets: Secrets, helper: &Path) -> Router {
     let controls = Arc::new(Controls {
         power: config.power,
         containers: config.containers,
-        helper: helper.to_owned(),
+        apps: config.apps,
+        helpers,
         confirmation: Confirmation::default(),
     });
     // Every address goes through the guard, also ones that don't exist.
@@ -79,6 +92,8 @@ fn router(config: Config, secrets: Secrets, helper: &Path) -> Router {
         .route("/v1/containers", get(list_containers))
         .route("/v1/containers/check", post(check_for_updates))
         .route("/v1/containers/{name}/{action}", post(press_container))
+        .route("/v1/apps", get(list_apps))
+        .route("/v1/apps/{id}/open", post(open_app))
         .with_state(controls)
         .fallback(async || StatusCode::NOT_FOUND)
         .layer(middleware::from_fn_with_state(guard, check_caller))
@@ -146,10 +161,12 @@ async fn list_containers(State(controls): State<Arc<Controls>>) -> Result<Respon
         // The helper doesn't run when there is nothing for it to do.
         return Ok(Json::<[(); 0]>([]).into_response());
     }
-    let list = containers::ask_list(&controls.helper).await.map_err(|error| {
-        warn!("can't list the containers: {error:#}");
-        StatusCode::BAD_GATEWAY
-    })?;
+    let list = containers::ask_list(&controls.helpers.containers)
+        .await
+        .map_err(|error| {
+            warn!("can't list the containers: {error:#}");
+            StatusCode::BAD_GATEWAY
+        })?;
     Ok(([(header::CONTENT_TYPE, "application/json")], list).into_response())
 }
 
@@ -164,7 +181,7 @@ async fn check_for_updates(
         return Err(StatusCode::FORBIDDEN);
     }
     info!("{address} asked to check for updates");
-    containers::ask_to_check(&controls.helper)
+    containers::ask_to_check(&controls.helpers.containers)
         .await
         .map_err(|error| {
             warn!("can't check for updates: {error:#}");
@@ -196,7 +213,7 @@ async fn press_container(
         .press(wanted, action.needs_second_press(), Instant::now());
     info!("{address} pressed {verb} {name}: {press:?}");
     if press == Press::Accepted {
-        containers::ask_for(&controls.helper, &name, action)
+        containers::ask_for(&controls.helpers.containers, &name, action)
             .await
             .map_err(|error| {
                 warn!("{verb} {name} failed: {error:#}");
@@ -204,6 +221,36 @@ async fn press_container(
             })?;
     }
     Ok(Json(press))
+}
+
+/// The apps the Remote may open, and which ones are open.
+async fn list_apps(State(controls): State<Arc<Controls>>) -> Json<Desktop> {
+    if controls.apps.is_empty() {
+        return Json(Desktop::default());
+    }
+    Json(apps::ask_list(&controls.helpers.apps, &controls.apps).await)
+}
+
+/// Open an app, or bring it to the front. Harmless, so one press is enough.
+async fn open_app(
+    State(controls): State<Arc<Controls>>,
+    ConnectInfo(caller): ConnectInfo<SocketAddr>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<Press>, StatusCode> {
+    let address = caller.ip().to_canonical();
+    if !controls.apps.contains_key(&id) {
+        warn!("refused {address}: {id:?} is not one of the apps in the settings");
+        return Err(StatusCode::FORBIDDEN);
+    }
+    info!("{address} opens {id}");
+    match apps::ask_to_open(&controls.helpers.apps, &id).await {
+        Ok(true) => Ok(Json(Press::Accepted)),
+        Ok(false) => Err(StatusCode::CONFLICT),
+        Err(error) => {
+            warn!("can't open {id}: {error:#}");
+            Err(StatusCode::BAD_GATEWAY)
+        }
+    }
 }
 
 async fn stop_on_signal(handle: Handle<SocketAddr>) {
@@ -235,12 +282,16 @@ mod tests {
 
     /// Only restart is turned on, and one press of that does nothing yet.
     async fn send(method: &str, caller: [u8; 4], path: &str, right_token: bool) -> (StatusCode, String) {
-        let (app, token) = agent(method, caller, path, Path::new("/nonexistent"));
+        let nowhere = Helpers {
+            containers: "/nonexistent".into(),
+            apps: "/nonexistent".into(),
+        };
+        let (app, token) = agent(method, caller, path, nowhere);
         let token = if right_token { token } else { "wrong".to_owned() };
         request(app, method, caller, path, &token).await
     }
 
-    fn agent(method: &str, caller: [u8; 4], path: &str, helper: &Path) -> (Router, String) {
+    fn agent(method: &str, caller: [u8; 4], path: &str, helpers: Helpers) -> (Router, String) {
         let name = format!(
             "server-{method}-{}-{}-{:?}",
             caller[3],
@@ -253,8 +304,10 @@ mod tests {
             allowed: vec![REMOTE.into()],
             power: vec![Action::Restart],
             containers: containers::tests::allowed(),
+            desktop_user: None,
+            apps: apps::tests::allowed(),
         };
-        (router(config, secrets, helper), token)
+        (router(config, secrets, helpers), token)
     }
 
     async fn request(
@@ -339,8 +392,12 @@ mod tests {
 
     #[tokio::test]
     async fn containers_go_through_the_helper() {
-        let (helper, calls) = containers::tests::start("server").await;
-        let (app, token) = agent("any", REMOTE, "containers", &helper);
+        let (containers, calls) = containers::tests::start("server").await;
+        let helpers = Helpers {
+            containers,
+            apps: "/nonexistent".into(),
+        };
+        let (app, token) = agent("any", REMOTE, "containers", helpers);
         let ask = async |method, path| request(app.clone(), method, REMOTE, path, &token).await;
 
         let (code, body) = ask("GET", "/v1/containers").await;
@@ -371,8 +428,43 @@ mod tests {
 
     #[tokio::test]
     async fn containers_need_the_token_too() {
-        for path in ["/v1/containers", "/v1/containers/jellyfin/start"] {
+        for path in ["/v1/containers", "/v1/containers/jellyfin/start", "/v1/apps"] {
             assert_eq!(ask(REMOTE, path, false).await.0, StatusCode::UNAUTHORIZED);
         }
+    }
+
+    #[tokio::test]
+    async fn apps_go_through_the_helper() {
+        let (apps, opened) = apps::tests::start("server").await;
+        let helpers = Helpers {
+            containers: "/nonexistent".into(),
+            apps,
+        };
+        let (app, token) = agent("any", REMOTE, "apps", helpers);
+        let ask = async |method, path| request(app.clone(), method, REMOTE, path, &token).await;
+
+        assert_eq!(
+            ask("POST", "/v1/apps/My%20Game.desktop/open").await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            ask("POST", "/v1/apps/terminal.desktop/open").await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(*opened.lock().unwrap(), ["My Game.desktop"]);
+        let (_, body) = ask("GET", "/v1/apps").await;
+        assert!(
+            body.starts_with(r#"{"is_ready":true,"apps":[{"id":"My Game.desktop","#),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn says_when_nobody_is_logged_in() {
+        let (code, body) = ask(REMOTE, "/v1/apps", true).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(body.contains(r#""is_ready":false"#), "{body}");
+        let open = "/v1/apps/org.gnome.Nautilus.desktop/open";
+        assert_eq!(send("POST", REMOTE, open, true).await.0, StatusCode::CONFLICT);
     }
 }

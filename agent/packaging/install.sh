@@ -22,6 +22,15 @@ install -d -m 755 /etc/argus
 install -d -m 700 -o argus -g argus /var/lib/argus
 [ -e /etc/argus/agent.toml ] || install -m 644 "$here/agent.toml" /etc/argus/agent.toml
 install -m 644 "$here/argus-agent.service" "$here/argus-containers.service" /etc/systemd/system/
+install -d -m 755 /etc/systemd/user
+install -m 644 "$here/argus-apps.service" /etc/systemd/user/
+if [ -d /usr/share/gnome-shell ]; then
+    extension=argus@fattykidd.github.io
+    source="$here/$extension"
+    [ -d "$source" ] || source="$here/../../desktop/gnome/$extension"
+    install -d -m 755 "/usr/share/gnome-shell/extensions/$extension"
+    install -m 644 "$source"/* "/usr/share/gnome-shell/extensions/$extension/"
+fi
 # Leave the folder's own permissions alone if it's there
 [ -d /etc/polkit-1/rules.d ] || install -d -m 755 /etc/polkit-1/rules.d
 install -m 644 "$here/50-argus.rules" /etc/polkit-1/rules.d/50-argus.rules
@@ -36,6 +45,9 @@ if [ "$first" = yes ]; then
 fi
 systemctl restart argus-agent
 systemctl try-restart argus-containers
+# The apps helper runs as the person in the settings, if there is one
+person=$(sed -n 's/^desktop_user = "\(.*\)"$/\1/p' /etc/argus/agent.toml)
+[ -z "$person" ] || systemctl --user --machine="$person@.host" try-restart argus-apps || true
 
 echo "The Argus agent is running."
 if [ "$first" = yes ]; then

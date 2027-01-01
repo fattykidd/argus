@@ -3,6 +3,7 @@
 Check on and control Linux PCs from an Unfolded Circle Remote.
 
 - **Agent** (`agent/`): runs on each PC and answers the Remote.
+- **GNOME extension** (`desktop/gnome/`): brings apps to the front, which GNOME lets nobody else do.
 - **Driver** (`driver/`): runs on the Remote. It shows each PC with a status line and buttons.
 
 What the agent can do so far:
@@ -19,6 +20,8 @@ What the agent can do so far:
 | `POST /v1/containers/{name}/restart` | Restarts one, on the second press within 5 seconds |
 | `POST /v1/containers/{name}/update` | Updates one, on the second press within 5 seconds |
 | `POST /v1/containers/check` | Looks for updates, without installing them |
+| `GET /v1/apps` | Lists the apps you allow, and which ones are open |
+| `POST /v1/apps/{id}/open` | Opens one, or brings it to the front |
 
 Everything except the status is off until you allow it, with `sudo /usr/local/bin/argus-agent configure` on the PC.
 
@@ -34,6 +37,8 @@ Everything except the status is off until you allow it, with `sudo /usr/local/bi
   containers you allow.
 - The helper also keeps the login of What's Up Docker, in a file that only root can read.
 - The Remote gets to see only those containers, and never their settings, which may hold passwords.
+- Apps are opened by another small helper, which runs as you while you are logged in. It opens only the apps you allow, with
+  nothing added to them, and never while the screen is locked (on GNOME).
 - What a Remote may do can only be changed on the PC itself, with sudo.
 - Every press and every refused request is logged: `journalctl -u argus-agent -u argus-containers`.
 
@@ -92,6 +97,25 @@ labels:
 ```
 
 **Check for updates** only looks at containers with that label, because WUD would install the others' updates right away.
+
+### Opening apps
+
+Tick the apps in `configure`, run the setup of the driver again, and add **apps** to a page: a screen with a button for each.
+An app that is open already comes to the front.
+
+The Remote takes over that screen when you add it, and then it's yours to change. An app you pick later comes along as a
+command, for a button you make yourself. To get a new screen, remove it from the Remote and add it again.
+
+| Desktop | Opens apps | Brings them to the front |
+|---|---|---|
+| GNOME 46 and newer | Yes | Yes, with the extension that comes with the agent |
+| Others | Launches them, like a click on their icon. Not tried yet | Not yet |
+
+On GNOME, log out and back in once after the install, and turn the extension on:
+
+```bash
+gnome-extensions enable argus@fattykidd.github.io
+```
 
 To wake a PC, Wake-on-LAN has to be on in its network settings (`ethtool` shows `Wake-on: g`) and in its BIOS. On ASUS
 boards that's **Advanced > APM Configuration > Power On By PCI-E**.

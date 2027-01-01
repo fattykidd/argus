@@ -4,7 +4,9 @@
 //! `argus-agent setup` makes the certificate and the secret token.
 //! `argus-agent run` starts the server; systemd does this for you.
 //! `argus-agent run-containers` starts the helper that talks to Docker; systemd does this too.
+//! `argus-agent run-apps` starts the helper that opens apps, as the person who is logged in.
 
+mod apps;
 mod config;
 mod configure;
 mod confirm;
@@ -21,6 +23,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
+use crate::apps::Shell;
 use crate::config::Config;
 use crate::docker::Docker;
 use crate::secrets::Secrets;
@@ -45,7 +48,8 @@ async fn main() -> Result<()> {
         Some("setup") => setup(),
         Some("run") => run().await,
         Some("run-containers") => run_containers().await,
-        _ => bail!("usage: argus-agent configure | setup | run | run-containers"),
+        Some("run-apps") => run_apps().await,
+        _ => bail!("usage: argus-agent configure | setup | run | run-containers | run-apps"),
     }
 }
 
@@ -75,4 +79,11 @@ async fn run_containers() -> Result<()> {
         wud,
     )
     .await
+}
+
+async fn run_apps() -> Result<()> {
+    let config = Config::load(Path::new(CONFIG_FILE))?;
+    let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let shell = Shell::find(&desktops).await?;
+    apps::serve(Path::new(apps::SOCKET), config.apps, shell).await
 }

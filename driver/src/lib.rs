@@ -1,6 +1,7 @@
 //! Argus driver: Linux PCs on an Unfolded Circle Remote.
 
 pub mod agent;
+mod apps;
 pub mod config;
 mod containers;
 mod display;

@@ -7,6 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::apps::Apps;
 use crate::containers::Allowed;
 use crate::docker::is_name;
 use crate::power::Action;
@@ -25,6 +26,11 @@ pub struct Config {
     /// The containers it may control, and how. No others.
     #[serde(default)]
     pub containers: Allowed,
+    /// The person whose desktop the apps open on.
+    pub desktop_user: Option<String>,
+    /// The apps it may open there, by the name of their file. No others.
+    #[serde(default)]
+    pub apps: Apps,
 }
 
 impl Config {
@@ -71,10 +77,24 @@ impl Config {
             value(&self.allowed)?,
             value(&self.power)?,
         );
+        if let Some(user) = &self.desktop_user {
+            write!(
+                text,
+                "\n# Whose desktop the apps open on.\ndesktop_user = {}\n",
+                value(user)?
+            )?;
+        }
         if !self.containers.is_empty() {
             text += "\n# The containers they may control: \"start\", \"stop\", \"restart\", \"update\". No others.\n[containers]\n";
             for (name, actions) in &self.containers {
                 writeln!(text, "{} = {}", value(name)?, value(actions)?)?;
+            }
+        }
+        if !self.apps.is_empty() {
+            text +=
+                "\n# The apps they may open: the name of its file, and what to call it. No others.\n[apps]\n";
+            for (id, name) in &self.apps {
+                writeln!(text, "{} = {}", value(id)?, value(name)?)?;
             }
         }
         // Never save something that can't be read back.
@@ -99,7 +119,7 @@ mod tests {
         let config = Config::parse(include_str!("../packaging/agent.toml")).unwrap();
         assert_eq!(config.listen.port(), 9180);
         assert!(config.power.is_empty());
-        assert!(config.containers.is_empty());
+        assert!(config.containers.is_empty() && config.apps.is_empty());
     }
 
     #[test]
@@ -140,6 +160,8 @@ mod tests {
         config
             .containers
             .insert("uc-intg.hyperion_1".to_owned(), ContainerAction::BASIC.to_vec());
+        config.desktop_user = Some("me".to_owned());
+        config.apps = crate::apps::tests::allowed();
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
         let old = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();

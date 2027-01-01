@@ -11,12 +11,15 @@ use anyhow::{Context, Result, bail};
 use inquire::validator::Validation;
 use inquire::{Confirm, InquireError, MultiSelect, Password, PasswordDisplayMode, Text};
 
+use crate::apps::{self, Apps};
 use crate::config::Config;
 use crate::containers::Allowed;
 use crate::docker::{ContainerAction, Docker, Found};
 use crate::power::Action;
 use crate::wud::{Known, Login, Wud};
 
+const APPS: &str = "argus-apps.service";
+const APPS_FOLDER: &str = "/etc/tmpfiles.d/argus-apps.conf";
 const KEYS: &str = "up and down to move, space to tick, enter to go on";
 /// Stopping one of these can take the internet down with it, so suggest restart only.
 const KEEPS_THE_INTERNET_UP: [&str; 4] = ["adguard", "pihole", "pi-hole", "unbound"];
@@ -52,11 +55,17 @@ pub async fn run(path: &Path, wud_path: &Path) -> Result<()> {
         login.save(wud_path)?;
     }
     new.save(path)?;
-    restart(&new)?;
+    restart(&new, &old)?;
     println!(
         "Saved, and the agent is using it. The old settings are in {}.bak.",
         path.display()
     );
+    if old.apps.is_empty() && !new.apps.is_empty() && Path::new("/usr/share/gnome-shell").exists() {
+        println!(
+            "\nGNOME needs its Argus extension for the apps. Log out and back in once, then run this without sudo:\n  \
+             gnome-extensions enable argus@fattykidd.github.io"
+        );
+    }
     Ok(())
 }
 
@@ -72,6 +81,10 @@ async fn ask(
     if let Some(found) = found {
         new.containers = ask_containers(&old.containers, found)?;
         login = ask_updates(&mut new.containers, &old.containers, found, login).await?;
+    }
+    if let Some(person) = Person::at_this_desktop(old.desktop_user.as_deref()) {
+        new.apps = ask_apps(&old.apps, apps::installed(Path::new(&person.home)), &person.name)?;
+        new.desktop_user = (!new.apps.is_empty()).then_some(person.name);
     }
     println!("\n{}", summary(&new));
     let save = Confirm::new("Save this, and restart the agent?")
@@ -328,6 +341,70 @@ fn rights(chosen: Vec<String>, restart_only: &[String]) -> Allowed {
         .collect()
 }
 
+/// Whose apps they are.
+struct Person {
+    name: String,
+    home: String,
+}
+
+impl Person {
+    /// The one in the settings, or else the one who runs this. `None` on a PC without a desktop.
+    fn at_this_desktop(before: Option<&str>) -> Option<Self> {
+        let has_desktop = ["/usr/share/wayland-sessions", "/usr/share/xsessions"]
+            .iter()
+            .any(|folder| std::fs::read_dir(folder).is_ok_and(|mut files| files.next().is_some()));
+        let name = before
+            .map(str::to_owned)
+            .or_else(|| std::env::var("SUDO_USER").ok())
+            .filter(|name| has_desktop && name != "root")?;
+        let people = std::fs::read_to_string("/etc/passwd").ok()?;
+        let home = home_of(&people, &name)?;
+        Some(Self { name, home })
+    }
+}
+
+fn home_of(people: &str, name: &str) -> Option<String> {
+    people
+        .lines()
+        .map(|line| line.split(':').collect::<Vec<_>>())
+        .find(|fields| fields.len() == 7 && fields[0] == name)
+        .map(|fields| fields[5].to_owned())
+}
+
+fn ask_apps(old: &Apps, installed: Vec<(String, String)>, person: &str) -> Result<Apps, InquireError> {
+    let gone: Vec<_> = old
+        .iter()
+        .filter(|(id, _)| !installed.iter().any(|(known, _)| known == *id))
+        .map(|(id, name)| (id.clone(), name.clone(), " (not found)"))
+        .collect();
+    // The ones that are ticked already come first: there can be a lot of apps.
+    let (ticked, others): (Vec<_>, Vec<_>) = installed
+        .into_iter()
+        .map(|(id, name)| (id, name, ""))
+        .chain(gone)
+        .partition(|(id, ..)| old.contains_key(id));
+    let lines: Vec<_> = ticked
+        .into_iter()
+        .chain(others)
+        .map(|(id, name, note)| {
+            let is_ticked = old.contains_key(&id);
+            let label = format!("{name}{note}");
+            (
+                Choice {
+                    value: (id, name),
+                    label,
+                },
+                is_ticked,
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        return Ok(Apps::new());
+    }
+    let question = format!("Which apps may they open on {person}'s desktop? Type to search.");
+    Ok(tick(&question, lines)?.into_iter().collect())
+}
+
 fn summary(config: &Config) -> String {
     let list = |items: Vec<String>| {
         if items.is_empty() {
@@ -358,11 +435,13 @@ fn summary(config: &Config) -> String {
         let names: Vec<_> = actions.iter().map(|action| action.name()).collect();
         text += &format!("{name}: {}", names.join(", "));
     }
-    text + "\n"
+    let apps: Vec<_> = config.apps.values().cloned().collect();
+    text + "\nApps:        " + &list(apps) + "\n"
 }
 
-/// The helper only runs when there are containers to control.
-fn restart(config: &Config) -> Result<()> {
+/// The helpers only run when there is something for them to do.
+fn restart(config: &Config, old: &Config) -> Result<()> {
+    restart_apps(config, old)?;
     if config.containers.is_empty() {
         systemctl(&["disable", "--now", "argus-containers"])?;
     } else {
@@ -372,15 +451,37 @@ fn restart(config: &Config) -> Result<()> {
     systemctl(&["restart", "argus-agent"])
 }
 
+/// The apps helper belongs to a person, so their own systemd runs it.
+fn restart_apps(config: &Config, old: &Config) -> Result<()> {
+    let theirs = |name: &str| format!("--machine={name}@.host");
+    let Some(name) = &config.desktop_user else {
+        if let Some(name) = &old.desktop_user {
+            systemctl(&["--user", &theirs(name), "disable", "--now", APPS])?;
+            std::fs::remove_file(APPS_FOLDER).ok();
+        }
+        return Ok(());
+    };
+    // Theirs to write in, and in the agent's group, so the agent can reach what's in it.
+    let folder = format!("# Made by: argus-agent configure\nd /run/argus-apps 2750 {name} argus -\n");
+    std::fs::write(APPS_FOLDER, folder)?;
+    run_quietly("systemd-tmpfiles", &["--create", APPS_FOLDER])?;
+    systemctl(&["--user", &theirs(name), "daemon-reload"])?;
+    systemctl(&["--user", &theirs(name), "enable", APPS])?;
+    systemctl(&["--user", &theirs(name), "restart", APPS])
+}
+
 fn systemctl(arguments: &[&str]) -> Result<()> {
-    let done = Command::new("systemctl")
-        .arg("--quiet")
+    run_quietly("systemctl", &[&["--quiet"], arguments].concat())
+}
+
+fn run_quietly(program: &str, arguments: &[&str]) -> Result<()> {
+    let done = Command::new(program)
         .args(arguments)
         .status()
-        .context("can't run systemctl")?;
+        .with_context(|| format!("can't run {program}"))?;
     if !done.success() {
         bail!(
-            "the settings are saved, but this failed: systemctl {}",
+            "the settings are saved, but this failed: {program} {}",
             arguments.join(" ")
         );
     }
@@ -446,12 +547,22 @@ mod tests {
                 vec!["jellyfin".to_owned(), "adguardhome".to_owned()],
                 &["adguardhome".to_owned()],
             ),
+            desktop_user: Some("me".to_owned()),
+            apps: apps::tests::allowed(),
         };
         assert_eq!(
             summary(&config),
             "Remotes:     192.168.50.52\n\
              Power:       restart, power off\n\
-             Containers:  adguardhome: restart\n             jellyfin: start, stop, restart\n"
+             Containers:  adguardhome: restart\n             jellyfin: start, stop, restart\n\
+             Apps:        My Game, Files\n"
         );
+    }
+
+    #[test]
+    fn finds_someones_home() {
+        let people = "root:x:0:0:root:/root:/bin/bash\nme:x:1000:1000:Me,,,:/home/me:/bin/bash\n";
+        assert_eq!(home_of(people, "me").as_deref(), Some("/home/me"));
+        assert_eq!(home_of(people, "m"), None);
     }
 }

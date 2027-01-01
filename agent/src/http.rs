@@ -49,3 +49,13 @@ async fn send(
     let status = response.status();
     Ok((status, response.into_body().collect().await?.to_bytes()))
 }
+
+/// A text as one part of a path, whatever is in it.
+pub fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => char::from(byte).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}

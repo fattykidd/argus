@@ -7,13 +7,15 @@ use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use tracing::{info, warn};
 use ucr_integration::entity::{
-    Button, ButtonCommand, ButtonState, CommandError, EntityHandle, NoCommands, Sensor, SensorDeviceClass,
-    SensorState, SensorUpdate, Switch, SwitchCommand, SwitchFeature, SwitchState,
+    Button, ButtonCommand, ButtonState, CommandError, EntityHandle, NoCommands, Remote, RemoteCommand,
+    RemoteState, Sensor, SensorDeviceClass, SensorState, SensorUpdate, Switch, SwitchCommand, SwitchFeature,
+    SwitchState,
 };
 use ucr_integration::{DeviceConnection, DeviceHandle, Error, IntegrationHandle};
 
 use crate::agent::{Action, Agent, AgentError, ContainerAction};
-use crate::config::{Pc, PcContainer};
+use crate::apps::{self, Apps};
+use crate::config::{Pc, PcApp, PcContainer};
 use crate::containers::Containers;
 use crate::display::Display;
 use crate::pin::Fingerprint;
@@ -34,6 +36,9 @@ struct Running {
     agent: Agent,
     display: Mutex<Display>,
     containers: Mutex<Containers>,
+    apps: Mutex<Apps>,
+    /// The apps that were picked for the Remote.
+    shown_apps: Vec<PcApp>,
     /// Rings when a button was pressed, so the status line follows at once.
     look_now: Notify,
 }
@@ -46,11 +51,14 @@ pub async fn add(
     let pin = Fingerprint::parse(&pc.fingerprint).ok_or("the stored fingerprint is damaged")?;
     let agent = Agent::new(&pc.address, &pc.token, pin)?;
     let display = Mutex::new(Display::new(&pc.name));
+    let shown_apps = pc.apps.iter().filter(|app| app.is_shown).cloned().collect();
     let running = Arc::new(Running {
         pc,
         agent,
         display,
         containers: Mutex::default(),
+        apps: Mutex::default(),
+        shown_apps,
         look_now: Notify::new(),
     });
 
@@ -108,14 +116,50 @@ pub async fn add(
         None
     };
 
+    let apps = if running.shown_apps.is_empty() {
+        None
+    } else {
+        Some(add_apps(&device, &running).await?)
+    };
+
     let tiles = Tiles {
         status,
         switch,
         containers,
         updates,
+        apps,
     };
     tokio::spawn(follow(running, device.clone(), tiles));
     Ok(device)
+}
+
+/// The screen with a button for every app, and a line that says what is open. Returns the line.
+///
+/// The Remote takes over the pages when someone adds the screen to it. After that they're theirs
+/// to change, so an app that is picked later only comes along as a command.
+async fn add_apps(device: &DeviceHandle, running: &Arc<Running>) -> Result<EntityHandle<Sensor>, Error> {
+    let (pc, id) = (&running.pc.name, &running.pc.id);
+    let line = device
+        .add_entity(
+            Sensor::entity(format!("sensor.{id}.apps"), format!("{pc}: open apps"))
+                .with_device_class(SensorDeviceClass::Custom)
+                .with_custom_label("Apps")
+                .with_attributes(SensorUpdate::new().state(SensorState::On).value("Checking")),
+            NoCommands,
+        )
+        .await?;
+    let commands = apps::commands(&running.shown_apps);
+    let screen = Remote::entity(format!("remote.{id}.apps"), format!("{pc} apps"))
+        .with_simple_commands(commands.iter().map(|(command, _)| command.clone()))
+        .with_user_interface(apps::pages(&commands))
+        .with_attributes(RemoteState::On);
+    let running = running.clone();
+    let handler = move |_: EntityHandle<Remote>, command: RemoteCommand| {
+        let running = running.clone();
+        async move { running.open_app(command).await }
+    };
+    device.add_entity(screen, handler).await?;
+    Ok(line)
 }
 
 /// A button that looks for updates, and a line that says what there is. Returns the line.
@@ -190,6 +234,7 @@ struct Tiles {
     /// By the name of the container
     containers: Vec<(String, EntityHandle<Sensor>)>,
     updates: Option<EntityHandle<Sensor>>,
+    apps: Option<EntityHandle<Sensor>>,
 }
 
 impl Tiles {
@@ -213,6 +258,10 @@ impl Tiles {
             let text = running.containers().updates_text();
             updates.update(line(text)).await?;
         }
+        if let Some(apps) = &self.apps {
+            let text = running.apps().text(&running.shown_apps, now);
+            apps.update(line(text)).await?;
+        }
         Ok(())
     }
 }
@@ -224,7 +273,9 @@ async fn follow(running: Arc<Running>, device: DeviceHandle, tiles: Tiles) -> Re
     let mut wanted = device.wanted();
     loop {
         wanted.wait_for(true).await?;
-        running.look(!tiles.containers.is_empty()).await;
+        running
+            .look(!tiles.containers.is_empty(), tiles.apps.is_some())
+            .await;
         tiles.show(&running).await?;
         tokio::select! {
             () = tokio::time::sleep(if running.is_busy() { BUSY } else { CALM }) => {}
@@ -248,8 +299,32 @@ impl Running {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn apps(&self) -> MutexGuard<'_, Apps> {
+        self.apps.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    async fn open_app(&self, command: RemoteCommand) -> Result<(), CommandError> {
+        let RemoteCommand::Send { command, .. } = command else {
+            return Err(CommandError::NotImplemented("only the apps' own buttons".into()));
+        };
+        let commands = apps::commands(&self.shown_apps);
+        let (_, app) = commands
+            .iter()
+            .find(|(name, _)| *name == command)
+            .ok_or_else(|| CommandError::NotImplemented("this app isn't on the Remote any more".into()))?;
+        let (pc, name) = (&self.pc.name, &app.name);
+        self.agent.open(&app.id).await.map_err(|error| {
+            warn!("can't open {name} on {pc}: {error}");
+            refusal(&error)
+        })?;
+        info!("opened {name} on {pc}");
+        self.apps().opened(name, Instant::now());
+        self.look_now.notify_one();
+        Ok(())
+    }
+
     /// Ask the PC how it's doing.
-    async fn look(&self, with_containers: bool) {
+    async fn look(&self, with_containers: bool, with_apps: bool) {
         let status = self.agent.status().await;
         if with_containers {
             let containers = match &status {
@@ -258,12 +333,19 @@ impl Running {
             };
             self.containers().read(containers);
         }
+        if with_apps {
+            let desktop = match &status {
+                Ok(_) => self.agent.desktop().await,
+                Err(error) => Err(error.clone()),
+            };
+            self.apps().read(desktop);
+        }
         self.display().read(status, Instant::now());
     }
 
     fn is_busy(&self) -> bool {
         let now = Instant::now();
-        self.display().is_busy(now) || self.containers().is_busy(now)
+        self.display().is_busy(now) || self.containers().is_busy(now) || self.apps().is_busy(now)
     }
 
     async fn press_container(&self, name: &str, action: ContainerAction) -> Result<(), CommandError> {
@@ -341,6 +423,7 @@ fn refusal(error: &AgentError) -> CommandError {
         match error {
             AgentError::NoAnswer => "the PC doesn't answer",
             AgentError::NotAllowed => "the PC's settings don't allow this",
+            AgentError::NobodyThere => "the screen is locked, or nobody is logged in",
             _ => "the agent refused",
         }
         .into(),

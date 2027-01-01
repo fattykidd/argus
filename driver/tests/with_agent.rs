@@ -10,9 +10,9 @@ use argus_driver::config::Pc;
 use argus_driver::setup::PcSetup;
 use serde_json::{Value, json};
 use ucr_integration::config::{ConfigStore, DeviceStore};
-use ucr_integration::setup::{DeviceSetup, InputValues, SetupScript};
+use ucr_integration::setup::{DeviceSetup, DeviceSetupFlow, InputValues, SetupScript};
 use ucr_integration::{DriverMetadata, Integration};
-use ucr_integration_testing::TestRemote;
+use ucr_integration_testing::{SetupResult, SetupStep, TestRemote};
 
 const ADDRESS: &str = "127.0.0.1";
 
@@ -50,7 +50,7 @@ async fn pair() -> Pc {
 
     // The next page lists the containers the PC allows. Pick one of the two.
     assert!(pc.containers.iter().all(|container| !container.is_shown));
-    let picked = InputValues::from_iter([("container.jellyfin".to_owned(), "true".to_owned())]);
+    let picked = InputValues::from_iter([("containers.jellyfin".to_owned(), "true".to_owned())]);
     PcSetup.apply_settings("containers", pc, &picked).await.unwrap()
 }
 
@@ -69,6 +69,83 @@ async fn expect_status(remote: &mut TestRemote, text: &str) {
         }
     }
     panic!("the status never said {text:?}");
+}
+
+/// The setup as the Remote runs it, for a PC that was stored by an older version, while the
+/// driver shows it and a Remote looks on.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a running agent"]
+async fn the_setup_changes_a_stored_pc() {
+    let (token, fingerprint) = details();
+    let old = json!({
+        "id": "test-pc", "name": "Server", "address": format!("{ADDRESS}:9180"), "token": token,
+        "fingerprint": fingerprint, "mac_addresses": [],
+    });
+    let pc: Pc = serde_json::from_value(old).unwrap();
+    let file = std::env::temp_dir().join(format!("argus-setup-{}.json", std::process::id()));
+    let pcs = DeviceStore::with(ConfigStore::at(&file)).await.unwrap();
+    pcs.add_or_update(pc).await.unwrap();
+
+    let metadata = DriverMetadata::from_json(include_str!("../driver.json"))
+        .unwrap()
+        .with_version("0.0.0");
+    let flow = DeviceSetupFlow::new(PcSetup, pcs.clone()).without_address_entry();
+    let integration = Integration::builder(metadata)
+        .setup(flow)
+        .listen(([127, 0, 0, 1], 0))
+        .mdns(false)
+        .bind()
+        .await
+        .unwrap();
+    let address = integration.local_addr();
+    tokio::spawn(argus_driver::follow(integration.handle(), pcs.clone()));
+    tokio::spawn(integration.run_until(std::future::pending()));
+    pcs.settled().await;
+
+    let mut remote = TestRemote::builder(address)
+        .timeout(std::time::Duration::from_secs(10))
+        .connect()
+        .await
+        .unwrap();
+    remote
+        .request(
+            "subscribe_events",
+            Some(json!({ "entity_ids": ["sensor.test-pc.status"] })),
+        )
+        .await
+        .unwrap();
+    // Once to change it, and once from the start, as after a new installation.
+    for reconfigure in [true, false] {
+        let mut setup = remote.start_setup(reconfigure, json!({})).await.unwrap();
+        loop {
+            let page = match setup.next().await.unwrap() {
+                SetupStep::Page(page) => page,
+                end => {
+                    assert_eq!(end, SetupStep::Done(SetupResult::Completed));
+                    break;
+                }
+            };
+            setup
+                .answer(json!({
+                    "uc.action": "configure",
+                    "uc.choice": "new",
+                    "uc.device": page.items("uc.device").first().unwrap_or(&""),
+                    "address": ADDRESS,
+                    "token": token,
+                    "fingerprint": fingerprint,
+                    "name": "Server",
+                    "containers.jellyfin": "true",
+                }))
+                .await
+                .unwrap();
+        }
+        pcs.settled().await;
+        let entities = remote.request("get_available_entities", None).await.unwrap();
+        let entities = entities["msg_data"]["available_entities"].to_string();
+        assert!(entities.contains(".container.jellyfin.update"), "{entities}");
+        assert!(!entities.contains("adguardhome"), "{entities}");
+    }
+    std::fs::remove_file(file).ok();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -172,5 +249,58 @@ async fn a_remote_controls_a_pc() {
     assert_eq!(press(&mut remote, "switch.test-pc.power", "off").await, 503);
     // Harmless on a PC that is on
     assert_eq!(press(&mut remote, "switch.test-pc.power", "on").await, 200);
+    std::fs::remove_file(file).ok();
+}
+
+/// Needs a desktop too, with the calculator of GNOME allowed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a running agent and a desktop"]
+async fn a_remote_opens_an_app() {
+    let (token, fingerprint) = details();
+    let calculator = "org.gnome.Calculator.desktop";
+    let pc = json!({
+        "id": "test-pc", "name": "Debbie", "address": format!("{ADDRESS}:9180"), "token": token,
+        "fingerprint": fingerprint, "mac_addresses": [],
+        "apps": [{ "id": calculator, "name": "Calculator", "is_shown": true }],
+    });
+    let file = std::env::temp_dir().join(format!("argus-apps-{}.json", std::process::id()));
+    let pcs = DeviceStore::with(ConfigStore::at(&file)).await.unwrap();
+    pcs.add_or_update(serde_json::from_value::<Pc>(pc).unwrap())
+        .await
+        .unwrap();
+    let metadata = DriverMetadata::from_json(include_str!("../driver.json"))
+        .unwrap()
+        .with_version("0.0.0");
+    let integration = Integration::builder(metadata)
+        .listen(([127, 0, 0, 1], 0))
+        .mdns(false)
+        .bind()
+        .await
+        .unwrap();
+    let address = integration.local_addr();
+    tokio::spawn(argus_driver::follow(integration.handle(), pcs.clone()));
+    tokio::spawn(integration.run_until(std::future::pending()));
+    pcs.settled().await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    let mut remote = TestRemote::builder(address)
+        .timeout(std::time::Duration::from_secs(12))
+        .connect()
+        .await
+        .unwrap();
+    let ids = json!(["sensor.test-pc.apps", "remote.test-pc.apps"]);
+    remote
+        .request("subscribe_events", Some(json!({ "entity_ids": ids })))
+        .await
+        .unwrap();
+    expect_status(&mut remote, "None open").await;
+    let open = json!({
+        "entity_id": "remote.test-pc.apps", "cmd_id": "send_cmd",
+        "params": { "command": "OPEN_CALCULATOR" },
+    });
+    let answer = remote.request("entity_command", Some(open)).await.unwrap();
+    assert_eq!(answer["code"], 200, "{answer}");
+    expect_status(&mut remote, "Opened Calculator").await;
+    expect_status(&mut remote, "Open: Calculator").await;
     std::fs::remove_file(file).ok();
 }
