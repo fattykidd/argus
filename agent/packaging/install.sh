@@ -13,19 +13,32 @@ binary="$here/argus-agent"
 # A user of its own, which can't log in
 id argus >/dev/null 2>&1 || useradd --system --user-group --no-create-home --home-dir /var/lib/argus --shell /usr/sbin/nologin argus
 
+# Only the first time: an update keeps the settings and the token
+first=no
+[ -e /var/lib/argus/token.sha256 ] || first=yes
+
 install -m 755 "$binary" /usr/local/bin/argus-agent
 install -d -m 755 /etc/argus
 install -d -m 700 -o argus -g argus /var/lib/argus
 [ -e /etc/argus/agent.toml ] || install -m 644 "$here/agent.toml" /etc/argus/agent.toml
-install -m 644 "$here/argus-agent.service" /etc/systemd/system/argus-agent.service
+install -m 644 "$here/argus-agent.service" "$here/argus-containers.service" /etc/systemd/system/
 # Leave the folder's own permissions alone if it's there
 [ -d /etc/polkit-1/rules.d ] || install -d -m 755 /etc/polkit-1/rules.d
 install -m 644 "$here/50-argus.rules" /etc/polkit-1/rules.d/50-argus.rules
 
-# Only the first time: an update keeps the token
-[ -e /var/lib/argus/token.sha256 ] || runuser -u argus -- /usr/local/bin/argus-agent setup
-
 systemctl daemon-reload
 systemctl enable argus-agent
+
+if [ "$first" = yes ]; then
+    pairing=$(runuser -u argus -- /usr/local/bin/argus-agent setup)
+    # Not a reason to stop: it can be run again at any time
+    /usr/local/bin/argus-agent configure || true
+fi
 systemctl restart argus-agent
+systemctl try-restart argus-containers
+
 echo "The Argus agent is running."
+if [ "$first" = yes ]; then
+    echo "$pairing"
+fi
+echo "To change what a Remote may do here: sudo argus-agent configure"

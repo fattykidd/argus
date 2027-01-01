@@ -4,8 +4,8 @@ use std::error::Error as _;
 use std::time::Duration;
 
 use reqwest::{Client, Method, StatusCode};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::pin::{Fingerprint, client_config};
 
@@ -20,7 +20,43 @@ pub struct Status {
     pub mac_addresses: Vec<String>,
 }
 
-/// The agent's answer to a press of sleep, restart or power off.
+/// What the agent says about a container.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Container {
+    pub name: String,
+    /// Docker's own word, or "missing".
+    pub state: String,
+    /// "3 days", while it runs.
+    pub up_for: Option<String>,
+    #[serde(default)]
+    pub unhealthy: bool,
+    /// What is being done to it right now.
+    pub busy: Option<ContainerAction>,
+    /// What the PC's settings allow.
+    pub actions: Vec<ContainerAction>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ContainerAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+impl ContainerAction {
+    pub const ALL: [Self; 3] = [Self::Start, Self::Stop, Self::Restart];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Restart => "restart",
+        }
+    }
+}
+
+/// The agent's answer to a press of a button.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(tag = "result", rename_all = "kebab-case")]
 pub enum Press {
@@ -92,6 +128,16 @@ impl Agent {
 
     pub async fn press(&self, action: Action) -> Result<Press, AgentError> {
         self.ask(Method::POST, action.path()).await
+    }
+
+    /// The containers that the PC's settings allow.
+    pub async fn containers(&self) -> Result<Vec<Container>, AgentError> {
+        self.ask(Method::GET, "v1/containers").await
+    }
+
+    pub async fn press_container(&self, name: &str, action: ContainerAction) -> Result<Press, AgentError> {
+        let path = format!("v1/containers/{name}/{}", action.name());
+        self.ask(Method::POST, &path).await
     }
 
     async fn ask<T: DeserializeOwned>(&self, method: Method, path: &str) -> Result<T, AgentError> {

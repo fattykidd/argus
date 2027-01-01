@@ -1,12 +1,8 @@
-# Settings for the Argus agent. Restart it after a change:
-#   sudo systemctl restart argus-agent
+# Settings for the Argus agent. The easy way to change them:
+#   sudo argus-agent configure
 
 # The address and port to listen on.
 listen = "0.0.0.0:9180"
 
-# The only addresses that get an answer. Add your Remote here, for example:
-# allowed = ["192.168.50.20"]
+# The only addresses that get an answer.
 allowed = ["127.0.0.1"]
-
-# What the Remote may do. Nothing is allowed until you list it here:
-# power = ["sleep", "restart", "power-off"]

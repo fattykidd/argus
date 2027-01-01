@@ -1,19 +1,27 @@
 //! Argus agent: answers a paired Remote over an encrypted connection.
 //!
+//! `argus-agent configure` asks what a Remote may do here, and saves it.
 //! `argus-agent setup` makes the certificate and the secret token.
 //! `argus-agent run` starts the server; systemd does this for you.
+//! `argus-agent run-containers` starts the helper that talks to Docker; systemd does this too.
 
 mod config;
+mod configure;
+mod confirm;
+mod containers;
+mod docker;
 mod power;
 mod secrets;
 mod server;
 mod system;
+mod unix_http;
 
 use std::path::Path;
 
 use anyhow::{Result, bail};
 
 use crate::config::Config;
+use crate::docker::Docker;
 use crate::secrets::Secrets;
 
 const CONFIG_FILE: &str = "/etc/argus/agent.toml";
@@ -29,9 +37,11 @@ async fn main() -> Result<()> {
         .init();
 
     match std::env::args().nth(1).as_deref() {
+        Some("configure") => configure::run(Path::new(CONFIG_FILE)).await,
         Some("setup") => setup(),
         Some("run") => run().await,
-        _ => bail!("usage: argus-agent setup | run"),
+        Some("run-containers") => run_containers().await,
+        _ => bail!("usage: argus-agent configure | setup | run | run-containers"),
     }
 }
 
@@ -49,4 +59,14 @@ async fn run() -> Result<()> {
     let config = Config::load(Path::new(CONFIG_FILE))?;
     let secrets = Secrets::load(Path::new(STATE_DIR))?;
     server::serve(config, secrets).await
+}
+
+async fn run_containers() -> Result<()> {
+    let config = Config::load(Path::new(CONFIG_FILE))?;
+    containers::serve(
+        Path::new(containers::SOCKET),
+        config.containers,
+        Docker::default(),
+    )
+    .await
 }

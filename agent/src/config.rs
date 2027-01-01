@@ -1,14 +1,17 @@
-//! The settings in /etc/argus/agent.toml.
+//! The settings in /etc/argus/agent.toml. `argus-agent configure` writes them.
 
+use std::fmt::Write as _;
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 
-use anyhow::{Context, Result};
-use serde::Deserialize;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
 
+use crate::containers::Allowed;
+use crate::docker::is_name;
 use crate::power::Action;
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 // A misspelled setting is an error, not something to ignore silently.
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -19,39 +22,127 @@ pub struct Config {
     /// What a paired Remote may do. Nothing, unless it's listed.
     #[serde(default)]
     pub power: Vec<Action>,
+    /// The containers it may control, and how. No others.
+    #[serde(default)]
+    pub containers: Allowed,
 }
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("can't read {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("mistake in {}", path.display()))
+        Self::parse(&text).with_context(|| format!("mistake in {}", path.display()))
     }
+
+    fn parse(text: &str) -> Result<Self> {
+        let config: Self = toml::from_str(text)?;
+        if let Some(name) = config.containers.keys().find(|name| !is_name(name)) {
+            bail!("{name:?} can't be the name of a container");
+        }
+        Ok(config)
+    }
+
+    /// Save the settings, and keep the old ones next to them.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if path.exists() {
+            std::fs::copy(path, path.with_extension("toml.bak"))?;
+        }
+        // Written in full first, so a power cut can't leave half a file.
+        let new = path.with_extension("toml.new");
+        std::fs::write(&new, self.to_toml()?)?;
+        std::fs::rename(&new, path)?;
+        Ok(())
+    }
+
+    fn to_toml(&self) -> Result<String> {
+        let mut text = format!(
+            "# Settings for the Argus agent. The easy way to change them:\n\
+             #   sudo argus-agent configure\n\
+             # After a change by hand: sudo systemctl restart argus-agent argus-containers\n\
+             \n\
+             # The address and port to listen on.\n\
+             listen = {}\n\
+             \n\
+             # The only addresses that get an answer.\n\
+             allowed = {}\n\
+             \n\
+             # What they may do with this PC's power: \"sleep\", \"restart\", \"power-off\".\n\
+             power = {}\n",
+            value(&self.listen)?,
+            value(&self.allowed)?,
+            value(&self.power)?,
+        );
+        if !self.containers.is_empty() {
+            text += "\n# The containers they may control: \"start\", \"stop\", \"restart\". No others.\n[containers]\n";
+            for (name, actions) in &self.containers {
+                writeln!(text, "{} = {}", value(name)?, value(actions)?)?;
+            }
+        }
+        // Never save something that can't be read back.
+        if Self::parse(&text)? != *self {
+            bail!("the settings can't be written down");
+        }
+        Ok(text)
+    }
+}
+
+fn value(value: &impl Serialize) -> Result<String> {
+    Ok(toml::Value::try_from(value)?.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::docker::ContainerAction;
 
     #[test]
     fn reads_the_example_file() {
-        let config: Config = toml::from_str(include_str!("../packaging/agent.toml")).unwrap();
+        let config = Config::parse(include_str!("../packaging/agent.toml")).unwrap();
         assert_eq!(config.listen.port(), 9180);
         assert!(config.power.is_empty());
+        assert!(config.containers.is_empty());
     }
 
     #[test]
-    fn reads_the_power_actions() {
-        let text = r#"
+    fn reads_what_is_allowed() {
+        let config = Config::parse(
+            r#"
             listen = "0.0.0.0:9180"
             allowed = []
             power = ["sleep", "restart", "power-off"]
-        "#;
-        let config: Config = toml::from_str(text).unwrap();
+            [containers]
+            adguardhome = ["restart"]
+        "#,
+        )
+        .unwrap();
         assert_eq!(config.power, [Action::Sleep, Action::Restart, Action::PowerOff]);
+        assert_eq!(config.containers["adguardhome"], [ContainerAction::Restart]);
     }
 
     #[test]
-    fn rejects_a_misspelled_setting() {
-        assert!(toml::from_str::<Config>("listen = \"0.0.0.0:1\"\nallowed = []\nalowed = []").is_err());
+    fn rejects_mistakes() {
+        for mistake in [
+            "alowed = []",
+            "power = [\"explode\"]",
+            "[containers]\n\"../x\" = []",
+        ] {
+            let text = format!("listen = \"0.0.0.0:1\"\nallowed = []\n{mistake}");
+            assert!(Config::parse(&text).is_err(), "{mistake}");
+        }
+    }
+
+    #[test]
+    fn saves_and_keeps_the_old_settings() {
+        let path = std::env::temp_dir().join(format!("argus-config-{}.toml", std::process::id()));
+        std::fs::write(&path, include_str!("../packaging/agent.toml")).unwrap();
+        let mut config = Config::load(&path).unwrap();
+        config.allowed.push([192, 168, 50, 20].into());
+        config.power = vec![Action::Restart, Action::PowerOff];
+        config
+            .containers
+            .insert("uc-intg.hyperion_1".to_owned(), ContainerAction::ALL.to_vec());
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), config);
+        let old = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();
+        assert_eq!(old, include_str!("../packaging/agent.toml"));
     }
 }

@@ -1,6 +1,7 @@
 //! The whole way: a pretend Remote, this driver, and a real agent.
 //!
-//! Needs a running agent that allows only restart, so that nothing gets turned off:
+//! Needs a running agent that allows only restart, so that nothing gets turned off, and the
+//! containers jellyfin (everything) and one more. The test restarts jellyfin, so use a pretend one:
 //!
 //!   ARGUS_TOKEN=... ARGUS_FINGERPRINT=... cargo test -p argus-driver -- --ignored
 
@@ -8,7 +9,7 @@ use argus_driver::config::Pc;
 use argus_driver::setup::PcSetup;
 use serde_json::{Value, json};
 use ucr_integration::config::{ConfigStore, DeviceStore};
-use ucr_integration::setup::{DeviceSetup, SetupScript};
+use ucr_integration::setup::{DeviceSetup, InputValues, SetupScript};
 use ucr_integration::{DriverMetadata, Integration};
 use ucr_integration_testing::TestRemote;
 
@@ -45,7 +46,11 @@ async fn pair() -> Pc {
     assert!(errors[1].starts_with("That isn't a fingerprint"), "{errors:?}");
     assert!(errors[2].contains("fingerprint is a different one"), "{errors:?}");
     assert!(errors[3].contains("refused the token"), "{errors:?}");
-    pc
+
+    // The next page lists the containers the PC allows. Pick one of the two.
+    assert!(pc.containers.iter().all(|container| !container.is_shown));
+    let picked = InputValues::from_iter([("container.jellyfin".to_owned(), "true".to_owned())]);
+    PcSetup.apply_settings("containers", pc, &picked).await.unwrap()
 }
 
 async fn press(remote: &mut TestRemote, entity: &str, command: &str) -> Value {
@@ -55,7 +60,7 @@ async fn press(remote: &mut TestRemote, entity: &str, command: &str) -> Value {
 
 /// Wait for the status line to start with a text.
 async fn expect_status(remote: &mut TestRemote, text: &str) {
-    for _ in 0..10 {
+    for _ in 0..20 {
         let change = remote.expect_event("entity_change").await.unwrap();
         let value = &change["msg_data"]["attributes"]["value"];
         if value.as_str().is_some_and(|value| value.starts_with(text)) {
@@ -102,10 +107,14 @@ async fn a_remote_controls_a_pc() {
     assert_eq!(
         ids,
         [
+            "button.test-pc.container.jellyfin.restart",
+            "button.test-pc.container.jellyfin.start",
+            "button.test-pc.container.jellyfin.stop",
             "button.test-pc.power-off",
             "button.test-pc.power-on",
             "button.test-pc.restart",
             "button.test-pc.sleep",
+            "sensor.test-pc.container.jellyfin",
             "sensor.test-pc.status",
             "switch.test-pc.power",
         ]
@@ -129,6 +138,15 @@ async fn a_remote_controls_a_pc() {
     expect_status(&mut remote, "Press again to restart ").await;
     tokio::time::sleep(std::time::Duration::from_secs(4)).await;
     expect_status(&mut remote, "On, up").await;
+
+    // A container: the same, and then it says what happens until it's done.
+    let restart = "button.test-pc.container.jellyfin.restart";
+    assert_eq!(press(&mut remote, restart, "push").await, 200);
+    expect_status(&mut remote, "Press again to restart jellyfin").await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(press(&mut remote, restart, "push").await, 200);
+    expect_status(&mut remote, "Restarting").await;
+    expect_status(&mut remote, "Running, 1 second").await;
 
     // Turned off in the agent's settings
     assert_eq!(press(&mut remote, "button.test-pc.sleep", "push").await, 503);

@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ucr_integration::config::DeviceConfig;
 
+use crate::agent::ContainerAction;
+
 /// The port the agent listens on, unless it was changed.
 const PORT: u16 = 9180;
 
@@ -17,6 +19,17 @@ pub struct Pc {
     pub fingerprint: String,
     /// Where to send the wake message.
     pub mac_addresses: Vec<String>,
+    /// The containers the PC allowed when it was last set up.
+    #[serde(default)]
+    pub containers: Vec<PcContainer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PcContainer {
+    pub name: String,
+    pub actions: Vec<ContainerAction>,
+    /// Whether it was picked for the Remote.
+    pub is_shown: bool,
 }
 
 impl DeviceConfig for Pc {

@@ -12,8 +12,9 @@ use ucr_integration::entity::{
 };
 use ucr_integration::{DeviceConnection, DeviceHandle, Error, IntegrationHandle};
 
-use crate::agent::{Action, Agent, AgentError};
-use crate::config::Pc;
+use crate::agent::{Action, Agent, AgentError, ContainerAction};
+use crate::config::{Pc, PcContainer};
+use crate::containers::Containers;
 use crate::display::Display;
 use crate::pin::Fingerprint;
 use crate::wake::wake;
@@ -32,6 +33,7 @@ struct Running {
     pc: Pc,
     agent: Agent,
     display: Mutex<Display>,
+    containers: Mutex<Containers>,
     /// Rings when a button was pressed, so the status line follows at once.
     look_now: Notify,
 }
@@ -48,6 +50,7 @@ pub async fn add(
         pc,
         agent,
         display,
+        containers: Mutex::default(),
         look_now: Notify::new(),
     });
 
@@ -92,42 +95,101 @@ pub async fn add(
         )
         .await?;
 
-    tokio::spawn(follow(running, device.clone(), status, switch));
+    let mut containers = Vec::new();
+    for container in running.pc.containers.iter().filter(|c| c.is_shown) {
+        let tile = add_container(&device, &running, container).await?;
+        containers.push((container.name.clone(), tile));
+    }
+
+    let tiles = Tiles {
+        status,
+        switch,
+        containers,
+    };
+    tokio::spawn(follow(running, device.clone(), tiles));
     Ok(device)
 }
 
-/// Keep the status line and the switch true for as long as a Remote shows them.
-async fn follow(
-    running: Arc<Running>,
-    device: DeviceHandle,
+/// A status line for the container, and a button for everything the PC allows. Returns the
+/// status line.
+async fn add_container(
+    device: &DeviceHandle,
+    running: &Arc<Running>,
+    container: &PcContainer,
+) -> Result<EntityHandle<Sensor>, Error> {
+    let (pc, id, name) = (&running.pc.name, &running.pc.id, &container.name);
+    let tile = device
+        .add_entity(
+            Sensor::entity(format!("sensor.{id}.container.{name}"), format!("{pc}: {name}"))
+                .with_device_class(SensorDeviceClass::Custom)
+                .with_custom_label(name.clone())
+                .with_attributes(SensorUpdate::new().state(SensorState::On).value("Checking")),
+            NoCommands,
+        )
+        .await?;
+    for &action in &container.actions {
+        let label = match action {
+            ContainerAction::Start => "Start",
+            ContainerAction::Stop => "Stop",
+            ContainerAction::Restart => "Restart",
+        };
+        let button = Button::entity(
+            format!("button.{id}.container.{name}.{}", action.name()),
+            format!("{pc}: {label} {name}"),
+        )
+        .with_attributes(ButtonState::Available);
+        let (running, name) = (running.clone(), name.clone());
+        let handler = move |_: EntityHandle<Button>, _: ButtonCommand| {
+            let (running, name) = (running.clone(), name.clone());
+            async move { running.press_container(&name, action).await }
+        };
+        device.add_entity(button, handler).await?;
+    }
+    Ok(tile)
+}
+
+/// Everything of the PC that shows something.
+struct Tiles {
     status: EntityHandle<Sensor>,
     switch: EntityHandle<Switch>,
-) -> Result<(), Error> {
+    /// By the name of the container
+    containers: Vec<(String, EntityHandle<Sensor>)>,
+}
+
+impl Tiles {
+    async fn show(&self, running: &Running) -> Result<(), Error> {
+        let now = Instant::now();
+        let (text, is_on) = {
+            let display = running.display();
+            (display.text(now), display.is_on())
+        };
+        // The state goes along every time, for a Remote that only just started to show it.
+        let line = |text| SensorUpdate::new().state(SensorState::On).value(text);
+        self.status.update(line(text)).await?;
+        self.switch
+            .update(if is_on { SwitchState::On } else { SwitchState::Off })
+            .await?;
+        for (name, tile) in &self.containers {
+            let text = running.containers().text(name, now);
+            tile.update(line(text)).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Keep the tiles true for as long as a Remote shows them.
+async fn follow(running: Arc<Running>, device: DeviceHandle, tiles: Tiles) -> Result<(), Error> {
     // Never reported as unreachable: that would grey out the power on button just when it's needed.
     device.set_connection(DeviceConnection::Connected).await?;
     let mut wanted = device.wanted();
     loop {
         wanted.wait_for(true).await?;
-        let reading = running.agent.status().await;
-        let (text, is_on, is_busy) = {
-            let (mut display, now) = (running.display(), Instant::now());
-            display.read(reading, now);
-            (display.text(now), display.is_on(), display.is_busy(now))
-        };
-        status
-            .update(SensorUpdate::new().state(SensorState::On).value(text))
-            .await?;
-        switch
-            .update(if is_on { SwitchState::On } else { SwitchState::Off })
-            .await?;
-
+        running.look(!tiles.containers.is_empty()).await;
+        tiles.show(&running).await?;
         tokio::select! {
-            () = tokio::time::sleep(if is_busy { BUSY } else { CALM }) => {}
-            () = running.look_now.notified() => {
-                // Say what was pressed right away, before asking the PC again.
-                let text = running.display().text(Instant::now());
-                status.update(SensorUpdate::new().value(text)).await?;
-            }
+            () = tokio::time::sleep(if running.is_busy() { BUSY } else { CALM }) => {}
+            // Say what was pressed right away, before asking the PC again.
+            () = running.look_now.notified() => tiles.show(&running).await?,
             released = wanted.released() => released?,
         }
     }
@@ -138,6 +200,42 @@ impl Running {
         self.display
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn containers(&self) -> MutexGuard<'_, Containers> {
+        self.containers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Ask the PC how it's doing.
+    async fn look(&self, with_containers: bool) {
+        let status = self.agent.status().await;
+        if with_containers {
+            let containers = match &status {
+                Ok(_) => self.agent.containers().await,
+                Err(error) => Err(error.clone()),
+            };
+            self.containers().read(containers);
+        }
+        self.display().read(status, Instant::now());
+    }
+
+    fn is_busy(&self) -> bool {
+        let now = Instant::now();
+        self.display().is_busy(now) || self.containers().is_busy(now)
+    }
+
+    async fn press_container(&self, name: &str, action: ContainerAction) -> Result<(), CommandError> {
+        let (pc, verb) = (&self.pc.name, action.name());
+        let answer = self.agent.press_container(name, action).await.map_err(|error| {
+            warn!("{verb} {name} on {pc} failed: {error}");
+            refusal(&error)
+        })?;
+        info!("{verb} {name} on {pc}: {answer:?}");
+        self.containers().pressed(name, action, answer, Instant::now());
+        self.look_now.notify_one();
+        Ok(())
     }
 
     async fn switch(&self, command: SwitchCommand) -> Result<(), CommandError> {

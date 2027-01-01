@@ -1,14 +1,15 @@
 //! The web server: who gets in, and what they can ask for.
 
 use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use axum::extract::{ConnectInfo, Path, Request, State};
+use axum::extract::{ConnectInfo, Path as UrlPath, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_server::Handle;
@@ -16,7 +17,10 @@ use axum_server::tls_rustls::RustlsConfig;
 use tracing::{info, warn};
 
 use crate::config::Config;
-use crate::power::{self, Action, Confirmation, Press};
+use crate::confirm::{Confirmation, Press};
+use crate::containers::{self, Allowed};
+use crate::docker::ContainerAction;
+use crate::power::{self, Action};
 use crate::secrets::Secrets;
 use crate::system::{self, Status};
 
@@ -25,16 +29,26 @@ struct Guard {
     secrets: Secrets,
 }
 
-struct Power {
-    allowed: Vec<Action>,
-    confirmation: Confirmation,
+/// What the Remote may do, and the press that waits for a second one.
+struct Controls {
+    power: Vec<Action>,
+    containers: Allowed,
+    /// The socket of the containers helper.
+    helper: PathBuf,
+    confirmation: Confirmation<Wanted>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Wanted {
+    Power(Action),
+    Container(String, ContainerAction),
 }
 
 pub async fn serve(config: Config, secrets: Secrets) -> Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let tls = RustlsConfig::from_pem_file(&secrets.certificate, &secrets.key).await?;
     let listen = config.listen;
-    let app = router(config, secrets);
+    let app = router(config, secrets, Path::new(containers::SOCKET));
 
     let handle = Handle::new();
     tokio::spawn(stop_on_signal(handle.clone()));
@@ -47,20 +61,24 @@ pub async fn serve(config: Config, secrets: Secrets) -> Result<()> {
     Ok(())
 }
 
-fn router(config: Config, secrets: Secrets) -> Router {
+fn router(config: Config, secrets: Secrets, helper: &Path) -> Router {
     let guard = Arc::new(Guard {
         allowed: config.allowed,
         secrets,
     });
-    let power = Arc::new(Power {
-        allowed: config.power,
+    let controls = Arc::new(Controls {
+        power: config.power,
+        containers: config.containers,
+        helper: helper.to_owned(),
         confirmation: Confirmation::default(),
     });
     // Every address goes through the guard, also ones that don't exist.
     Router::new()
         .route("/v1/status", get(status))
         .route("/v1/power/{action}", post(press_power))
-        .with_state(power)
+        .route("/v1/containers", get(list_containers))
+        .route("/v1/containers/{name}/{action}", post(press_container))
+        .with_state(controls)
         .fallback(async || StatusCode::NOT_FOUND)
         .layer(middleware::from_fn_with_state(guard, check_caller))
 }
@@ -98,22 +116,71 @@ async fn status() -> Result<Json<Status>, StatusCode> {
 
 /// One press of sleep, restart or power off.
 async fn press_power(
-    State(power): State<Arc<Power>>,
+    State(controls): State<Arc<Controls>>,
     ConnectInfo(caller): ConnectInfo<SocketAddr>,
-    Path(action): Path<Action>,
+    UrlPath(action): UrlPath<Action>,
 ) -> Result<Json<Press>, StatusCode> {
     let address = caller.ip().to_canonical();
-    if !power.allowed.contains(&action) {
+    if !controls.power.contains(&action) {
         warn!("refused {address}: {action:?} is not turned on in the settings");
         return Err(StatusCode::FORBIDDEN);
     }
-    let press = power.confirmation.press(action, Instant::now());
+    let press =
+        controls
+            .confirmation
+            .press(Wanted::Power(action), action.needs_second_press(), Instant::now());
     info!("{address} pressed {action:?}: {press:?}");
     if press == Press::Accepted {
         power::carry_out(action).await.map_err(|error| {
             warn!("{action:?} failed: {error:#}");
             StatusCode::BAD_GATEWAY
         })?;
+    }
+    Ok(Json(press))
+}
+
+/// The containers the Remote may control, and how they are doing.
+async fn list_containers(State(controls): State<Arc<Controls>>) -> Result<Response, StatusCode> {
+    if controls.containers.is_empty() {
+        // The helper doesn't run when there is nothing for it to do.
+        return Ok(Json::<[(); 0]>([]).into_response());
+    }
+    let list = containers::ask_list(&controls.helper).await.map_err(|error| {
+        warn!("can't list the containers: {error:#}");
+        StatusCode::BAD_GATEWAY
+    })?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], list).into_response())
+}
+
+/// One press of start, stop or restart for a container.
+async fn press_container(
+    State(controls): State<Arc<Controls>>,
+    ConnectInfo(caller): ConnectInfo<SocketAddr>,
+    UrlPath((name, action)): UrlPath<(String, ContainerAction)>,
+) -> Result<Json<Press>, StatusCode> {
+    let address = caller.ip().to_canonical();
+    let verb = action.name();
+    if !controls
+        .containers
+        .get(&name)
+        .is_some_and(|allowed| allowed.contains(&action))
+    {
+        // {name:?} because it can be anything: it must not be able to fake a line in the log.
+        warn!("refused {address}: {verb} {name:?} is not turned on in the settings");
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let wanted = Wanted::Container(name.clone(), action);
+    let press = controls
+        .confirmation
+        .press(wanted, action.needs_second_press(), Instant::now());
+    info!("{address} pressed {verb} {name}: {press:?}");
+    if press == Press::Accepted {
+        containers::ask_for(&controls.helper, &name, action)
+            .await
+            .map_err(|error| {
+                warn!("{verb} {name} failed: {error:#}");
+                StatusCode::BAD_GATEWAY
+            })?;
     }
     Ok(Json(press))
 }
@@ -147,18 +214,35 @@ mod tests {
 
     /// Only restart is turned on, and one press of that does nothing yet.
     async fn send(method: &str, caller: [u8; 4], path: &str, right_token: bool) -> (StatusCode, String) {
+        let (app, token) = agent(method, caller, path, Path::new("/nonexistent"));
+        let token = if right_token { token } else { "wrong".to_owned() };
+        request(app, method, caller, path, &token).await
+    }
+
+    fn agent(method: &str, caller: [u8; 4], path: &str, helper: &Path) -> (Router, String) {
         let name = format!(
-            "server-{method}-{}-{}-{right_token}",
+            "server-{method}-{}-{}-{:?}",
             caller[3],
-            path.replace('/', "-")
+            path.replace('/', "-"),
+            std::thread::current().id()
         );
         let (secrets, token) = crate::secrets::tests::temporary(&name);
-        let token = if right_token { token } else { "wrong".to_owned() };
         let config = Config {
             listen: ([127, 0, 0, 1], 0).into(),
             allowed: vec![REMOTE.into()],
             power: vec![Action::Restart],
+            containers: containers::tests::allowed(),
         };
+        (router(config, secrets, helper), token)
+    }
+
+    async fn request(
+        app: Router,
+        method: &str,
+        caller: [u8; 4],
+        path: &str,
+        token: &str,
+    ) -> (StatusCode, String) {
         let mut request = Request::builder()
             .method(method)
             .uri(path)
@@ -168,7 +252,7 @@ mod tests {
         request
             .extensions_mut()
             .insert(ConnectInfo(SocketAddr::from((caller, 5000))));
-        let response = router(config, secrets).oneshot(request).await.unwrap();
+        let response = app.oneshot(request).await.unwrap();
         let status = response.status();
         let body = response.into_body().collect().await.unwrap().to_bytes();
         (status, String::from_utf8(body.to_vec()).unwrap())
@@ -230,5 +314,44 @@ mod tests {
             send("GET", REMOTE, "/v1/power/restart", true).await.0,
             StatusCode::METHOD_NOT_ALLOWED
         );
+    }
+
+    #[tokio::test]
+    async fn containers_go_through_the_helper() {
+        let (helper, calls) = containers::tests::start("server").await;
+        let (app, token) = agent("any", REMOTE, "containers", &helper);
+        let ask = async |method, path| request(app.clone(), method, REMOTE, path, &token).await;
+
+        let (code, body) = ask("GET", "/v1/containers").await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(body.contains("jellyfin") && !body.contains("radarr"), "{body}");
+
+        let restart = "/v1/containers/adguardhome/restart";
+        assert!(ask("POST", restart).await.1.contains("press-again"));
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        assert!(ask("POST", restart).await.1.contains("accepted"));
+        // Starting one is harmless, so once is enough
+        assert!(
+            ask("POST", "/v1/containers/jellyfin/start")
+                .await
+                .1
+                .contains("accepted")
+        );
+        for refused in [
+            "/v1/containers/adguardhome/stop",
+            "/v1/containers/radarr/start",
+            "/v1/containers/..%2Fimages/start",
+        ] {
+            assert_eq!(ask("POST", refused).await.0, StatusCode::FORBIDDEN, "{refused}");
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(*calls.lock().unwrap(), ["restart adguardhome", "start jellyfin"]);
+    }
+
+    #[tokio::test]
+    async fn containers_need_the_token_too() {
+        for path in ["/v1/containers", "/v1/containers/jellyfin/start"] {
+            assert_eq!(ask(REMOTE, path, false).await.0, StatusCode::UNAUTHORIZED);
+        }
     }
 }
