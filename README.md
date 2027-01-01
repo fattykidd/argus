@@ -40,6 +40,8 @@ sudo agent/packaging/install.sh
 The first install shows the token and the fingerprint. Copy them: the token isn't shown again.
 For a new one, run `sudo -u argus argus-agent setup` and restart the service.
 
+For a PC without Rust, `agent/package.sh` makes an archive. Copy it there, unpack it, and run its `install.sh` with sudo.
+
 Then list the Remote's address, and what it may do, in `/etc/argus/agent.toml`.
 
 ## Install the driver
@@ -52,6 +54,8 @@ driver/package.sh
 
 Upload the archive it makes in the Remote's web configurator: **Integrations**, **Add new**, **Install custom**. Then start
 the setup, and enter the PC's address, token and fingerprint.
+
+Put the **status** on the same page as the buttons. That's where it says "Press again to restart".
 
 To wake a PC, Wake-on-LAN has to be on in its network settings (`ethtool` shows `Wake-on: g`) and in its BIOS. On ASUS
 boards that's **Advanced > APM Configuration > Power On By PCI-E**.

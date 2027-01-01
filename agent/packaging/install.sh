@@ -1,13 +1,14 @@
 #!/bin/sh
-# Install or update the Argus agent. Run from the project folder, after:
-#   cargo build --release
+# Install or update the Argus agent, from the archive of package.sh, or from the project after:
+#   cargo build --release -p argus-agent
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-binary="$here/../../target/release/argus-agent"
+binary="$here/argus-agent"
+[ -e "$binary" ] || binary="$here/../../target/release/argus-agent"
 
 [ "$(id -u)" -eq 0 ] || { echo "Run this with sudo." >&2; exit 1; }
-[ -x "$binary" ] || { echo "Build it first: cargo build --release" >&2; exit 1; }
+[ -x "$binary" ] || { echo "Build it first: cargo build --release -p argus-agent" >&2; exit 1; }
 
 # A user of its own, which can't log in
 id argus >/dev/null 2>&1 || useradd --system --user-group --no-create-home --home-dir /var/lib/argus --shell /usr/sbin/nologin argus
@@ -17,7 +18,8 @@ install -d -m 755 /etc/argus
 install -d -m 700 -o argus -g argus /var/lib/argus
 [ -e /etc/argus/agent.toml ] || install -m 644 "$here/agent.toml" /etc/argus/agent.toml
 install -m 644 "$here/argus-agent.service" /etc/systemd/system/argus-agent.service
-install -d -m 755 /etc/polkit-1/rules.d
+# Leave the folder's own permissions alone if it's there
+[ -d /etc/polkit-1/rules.d ] || install -d -m 755 /etc/polkit-1/rules.d
 install -m 644 "$here/50-argus.rules" /etc/polkit-1/rules.d/50-argus.rules
 
 # Only the first time: an update keeps the token
