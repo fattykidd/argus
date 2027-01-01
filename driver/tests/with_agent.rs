@@ -126,7 +126,7 @@ async fn a_remote_controls_a_pc() {
 
     // One press asks for another, and is forgotten after 5 seconds.
     assert_eq!(press(&mut remote, "button.test-pc.restart", "push").await, 200);
-    expect_status(&mut remote, "Press again to restart").await;
+    expect_status(&mut remote, "Press again to restart ").await;
     tokio::time::sleep(std::time::Duration::from_secs(4)).await;
     expect_status(&mut remote, "On, up").await;
 

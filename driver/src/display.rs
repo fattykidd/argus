@@ -21,13 +21,23 @@ struct Notice {
     until: Instant,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Display {
+    /// What the PC is called on the Remote.
+    name: String,
     reading: Option<Reading>,
     notice: Option<Notice>,
 }
 
 impl Display {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            reading: None,
+            notice: None,
+        }
+    }
+
     /// Take in a new answer of the agent.
     pub fn read(&mut self, reading: Reading, now: Instant) {
         let was_up = self.uptime();
@@ -95,14 +105,14 @@ impl Display {
     pub fn text(&self, now: Instant) -> String {
         if let Some(notice) = self.notice.filter(|notice| now < notice.until) {
             return match notice.doing {
-                Doing::PressAgain(Action::PowerOff) => "Press again to power off",
-                Doing::PressAgain(_) => "Press again to restart",
-                Doing::Waking => "Waking up",
-                Doing::Going(Action::Sleep) => "Going to sleep",
-                Doing::Going(Action::Restart) => "Restarting",
-                Doing::Going(Action::PowerOff) => "Turning off",
-            }
-            .to_owned();
+                // Names the PC, so a button on the wrong page is noticed in time.
+                Doing::PressAgain(Action::PowerOff) => format!("Press again to power off {}", self.name),
+                Doing::PressAgain(_) => format!("Press again to restart {}", self.name),
+                Doing::Waking => "Waking up".to_owned(),
+                Doing::Going(Action::Sleep) => "Going to sleep".to_owned(),
+                Doing::Going(Action::Restart) => "Restarting".to_owned(),
+                Doing::Going(Action::PowerOff) => "Turning off".to_owned(),
+            };
         }
         match &self.reading {
             None => "Checking".to_owned(),
@@ -152,17 +162,19 @@ mod tests {
 
     #[test]
     fn asks_for_a_second_press_and_then_forgets() {
-        let (mut display, now) = (Display::default(), Instant::now());
+        let (mut display, now) = (Display::new("Debbie"), Instant::now());
         display.read(up(7200), now);
         assert_eq!(display.text(now), "On, up 2 hours");
         display.pressed(Action::Restart, Press::PressAgain { within_seconds: 5 }, now);
-        assert_eq!(display.text(after(now, 4)), "Press again to restart");
+        assert_eq!(display.text(after(now, 4)), "Press again to restart Debbie");
         assert_eq!(display.text(after(now, 5)), "On, up 2 hours");
+        display.pressed(Action::PowerOff, Press::PressAgain { within_seconds: 5 }, now);
+        assert_eq!(display.text(now), "Press again to power off Debbie");
     }
 
     #[test]
     fn follows_a_restart() {
-        let (mut display, now) = (Display::default(), Instant::now());
+        let (mut display, now) = (Display::new("Debbie"), Instant::now());
         display.read(up(7200), now);
         display.pressed(Action::Restart, Press::Accepted, now);
         // Still answering, on its way down
@@ -176,7 +188,7 @@ mod tests {
 
     #[test]
     fn follows_a_quick_restart_it_never_saw_go_down() {
-        let (mut display, now) = (Display::default(), Instant::now());
+        let (mut display, now) = (Display::new("Debbie"), Instant::now());
         display.read(up(7200), now);
         display.pressed(Action::Restart, Press::Accepted, now);
         display.read(up(15), after(now, 30));
@@ -185,7 +197,7 @@ mod tests {
 
     #[test]
     fn follows_sleep_and_wake() {
-        let (mut display, now) = (Display::default(), Instant::now());
+        let (mut display, now) = (Display::new("Debbie"), Instant::now());
         display.read(up(7200), now);
         display.pressed(Action::Sleep, Press::Accepted, now);
         assert_eq!(display.text(now), "Going to sleep");
@@ -201,7 +213,7 @@ mod tests {
 
     #[test]
     fn gives_up_waiting_for_a_pc_that_does_not_wake() {
-        let (mut display, now) = (Display::default(), Instant::now());
+        let (mut display, now) = (Display::new("Debbie"), Instant::now());
         display.read(Err(AgentError::NoAnswer), now);
         display.woken(now);
         assert_eq!(display.text(after(now, 180)), "Off");
@@ -209,7 +221,7 @@ mod tests {
 
     #[test]
     fn waking_a_pc_that_is_on_changes_nothing() {
-        let (mut display, now) = (Display::default(), Instant::now());
+        let (mut display, now) = (Display::new("Debbie"), Instant::now());
         display.read(up(60), now);
         display.woken(now);
         assert_eq!(display.text(now), "On, up 1 minute");

@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "argus-agent"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "argus-driver"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "reqwest",
  "rustls",

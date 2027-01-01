@@ -43,10 +43,11 @@ pub async fn add(
 ) -> Result<DeviceHandle, Box<dyn std::error::Error + Send + Sync>> {
     let pin = Fingerprint::parse(&pc.fingerprint).ok_or("the stored fingerprint is damaged")?;
     let agent = Agent::new(&pc.address, &pc.token, pin)?;
+    let display = Mutex::new(Display::new(&pc.name));
     let running = Arc::new(Running {
         pc,
         agent,
-        display: Mutex::new(Display::default()),
+        display,
         look_now: Notify::new(),
     });
 
