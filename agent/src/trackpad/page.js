@@ -9,6 +9,8 @@ const AGAIN = 220;
 const STILL = 10;
 // With a second finger on it, the screen jumps between the two. No finger is this fast.
 const JUMP = 90;
+// How far a page scrolls for how far the finger goes. A higher number is faster.
+const SCROLLING = 0.7;
 // The PC lets go of a button if it hears nothing for 5 seconds.
 const STILL_HERE = 2000;
 const GIVE_UP = 3000;
@@ -216,7 +218,7 @@ follow(find('strip'), {
   },
   move(x, y) {
     hasScrolled = true;
-    add({scroll: [0, y * 1.5]});
+    add({scroll: [0, y * SCROLLING]});
   },
   up() {
     if (hasScrolled)
