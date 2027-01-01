@@ -1,0 +1,46 @@
+{
+  "driver_id": "argus",
+  "version": "",
+  "name": {
+    "en": "Argus"
+  },
+  "icon": "uc:integration",
+  "description": {
+    "en": "Check on your Linux PCs, wake them, and put them to sleep, restart them or turn them off."
+  },
+  "developer": {
+    "name": "fattykidd",
+    "url": "https://github.com/fattykidd"
+  },
+  "setup_data_schema": {
+    "title": {
+      "en": "Argus"
+    },
+    "settings": [
+      {
+        "id": "info",
+        "label": {
+          "en": "Before you start"
+        },
+        "field": {
+          "label": {
+            "value": {
+              "en": "Install the Argus agent on the PC, and add this Remote's address to the allowed list in /etc/argus/agent.toml. Have the token and the fingerprint ready. The PC must be on."
+            }
+          }
+        }
+      },
+      {
+        "id": "uc.expert",
+        "label": {
+          "en": "Advanced setup"
+        },
+        "field": {
+          "checkbox": {
+            "value": false
+          }
+        }
+      }
+    ]
+  }
+}

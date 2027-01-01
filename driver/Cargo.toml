@@ -1,0 +1,25 @@
+[package]
+name = "argus-driver"
+description = "Shows and controls Linux PCs on an Unfolded Circle Remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+# The kit is still changing, so it stays at one version until we choose to move on.
+ucr-integration = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "2bc94049f4853166fbf059e7f90e504ee112868a" }
+
+[dev-dependencies]
+serde_json = "1"
+ucr-integration = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "2bc94049f4853166fbf059e7f90e504ee112868a", features = ["testing"] }
+ucr-integration-testing = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "2bc94049f4853166fbf059e7f90e504ee112868a" }

@@ -1,0 +1,71 @@
+//! A PC as the driver stores it.
+
+use serde::{Deserialize, Serialize};
+use ucr_integration::config::DeviceConfig;
+
+/// The port the agent listens on, unless it was changed.
+const PORT: u16 = 9180;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pc {
+    /// Made from the PC's own name. The Remote remembers its buttons by it, so it never changes.
+    pub id: String,
+    /// The name shown on the Remote.
+    pub name: String,
+    pub address: String,
+    pub token: String,
+    pub fingerprint: String,
+    /// Where to send the wake message.
+    pub mac_addresses: Vec<String>,
+}
+
+impl DeviceConfig for Pc {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+/// "Fatty's PC" -> "fatty-s-pc"
+pub fn id_from(hostname: &str) -> String {
+    let dashed: String = hostname
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    dashed
+        .split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Add the port if there is none.
+pub fn with_port(address: &str) -> String {
+    let address = address.trim();
+    if address.contains(':') {
+        address.to_owned()
+    } else {
+        format!("{address}:{PORT}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn makes_an_id() {
+        assert_eq!(id_from("Fatty's PC"), "fatty-s-pc");
+        assert_eq!(id_from("media-server"), "media-server");
+    }
+
+    #[test]
+    fn adds_the_port() {
+        assert_eq!(with_port(" 192.168.50.10 "), "192.168.50.10:9180");
+        assert_eq!(with_port("192.168.50.10:9999"), "192.168.50.10:9999");
+    }
+}
