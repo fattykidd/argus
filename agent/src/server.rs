@@ -17,7 +17,7 @@ use axum_server::tls_rustls::RustlsConfig;
 use serde::Deserialize;
 use tracing::{info, warn};
 
-use crate::apps::{self, Apps, Desktop, Direction, Key, Outcome, Task};
+use crate::apps::{self, Apps, Desktop, Direction, Key, Outcome, Step, Task};
 use crate::config::Config;
 use crate::confirm::{Confirmation, Press};
 use crate::containers::{self, Allowed};
@@ -25,6 +25,7 @@ use crate::docker::ContainerAction;
 use crate::power::{self, Action};
 use crate::secrets::Secrets;
 use crate::system::{self, Status};
+use crate::trackpad;
 
 struct Guard {
     allowed: Vec<IpAddr>,
@@ -39,6 +40,7 @@ struct Controls {
     keys: bool,
     /// Whether there is any app to type in. The helper knows which.
     typing: bool,
+    mouse: bool,
     helpers: Helpers,
     confirmation: Confirmation<Wanted>,
 }
@@ -65,6 +67,8 @@ struct Typed {
 
 /// The most to type at once
 const LONGEST_TEXT: usize = 500;
+/// The most to do with the mouse at once
+const MOST_STEPS: usize = 50;
 /// The most times to press a key at once, for a button that is held
 const MOST_TIMES: u8 = 10;
 
@@ -99,6 +103,7 @@ fn router(config: Config, secrets: Secrets, helpers: Helpers) -> Router {
         containers: config.containers,
         keys: config.keys && !config.apps.is_empty(),
         typing: config.keys && !config.typing.is_empty(),
+        mouse: config.mouse && !config.apps.is_empty(),
         apps: config.apps,
         helpers,
         confirmation: Confirmation::default(),
@@ -117,6 +122,9 @@ fn router(config: Config, secrets: Secrets, helpers: Helpers) -> Router {
         .route("/v1/desktop/type", post(type_text))
         .route("/v1/desktop/windows/{direction}", post(other_window))
         .route("/v1/desktop/close", post(close_window))
+        .route("/v1/desktop/mouse", post(use_mouse))
+        .route("/trackpad", get(trackpad::page))
+        .route("/trackpad/{file}", get(trackpad::file))
         .with_state(controls)
         .fallback(async || StatusCode::NOT_FOUND)
         .layer(middleware::from_fn_with_state(guard, check_caller))
@@ -254,6 +262,7 @@ async fn list_apps(State(controls): State<Arc<Controls>>) -> Json<Desktop> {
     Json(Desktop {
         can_press: controls.keys,
         can_type: controls.typing,
+        can_point: controls.mouse,
         ..apps::ask_list(&controls.helpers.apps, &controls.apps).await
     })
 }
@@ -329,6 +338,27 @@ async fn type_text(
     // Never what: it can be anything, also a password.
     info!("{address} types something");
     controls.on_the_desktop(Task::Type(text)).await
+}
+
+/// Move the mouse, click or scroll.
+async fn use_mouse(
+    State(controls): State<Arc<Controls>>,
+    ConnectInfo(caller): ConnectInfo<SocketAddr>,
+    Json(steps): Json<Vec<Step>>,
+) -> Result<Json<Press>, StatusCode> {
+    let address = caller.ip().to_canonical();
+    if !controls.mouse {
+        warn!("refused {address}: the mouse is not turned on in the settings");
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if steps.len() > MOST_STEPS || !steps.iter().all(|step| step.is_sane()) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    // Not the moves: there are many a second.
+    if steps.iter().any(|step| matches!(step, Step::Press(_))) {
+        info!("{address} clicks");
+    }
+    controls.on_the_desktop(Task::Point(steps)).await
 }
 
 /// Go to the next or previous window of the app in front.
@@ -422,6 +452,7 @@ mod tests {
             apps: apps::tests::allowed(),
             keys: true,
             typing: vec!["My Game.desktop".to_owned()],
+            mouse: true,
         };
         (router(config, secrets, helpers), token)
     }
@@ -584,6 +615,54 @@ mod tests {
         assert!(
             body.starts_with(r#"{"is_ready":true,"apps":[{"id":"My Game.desktop","#),
             "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_mouse_goes_through_the_helper() {
+        let (apps, done) = apps::tests::start("server-mouse").await;
+        let helpers = Helpers {
+            containers: "/nonexistent".into(),
+            apps,
+        };
+        let (app, token) = agent("any", REMOTE, "mouse", helpers);
+        let ask =
+            async |body| request_with(app.clone(), "POST", REMOTE, "/v1/desktop/mouse", &token, body).await;
+        let click = r#"[{"move":[4,2.5]},{"press":"left"},"release"]"#;
+        // On the desktop itself
+        assert_eq!(ask(click).await.0, StatusCode::PRECONDITION_FAILED);
+        let open = "/v1/apps/org.gnome.Nautilus.desktop/open";
+        request(app.clone(), "POST", REMOTE, open, &token).await;
+        assert_eq!(ask(click).await.0, StatusCode::OK);
+        assert_eq!(done.lock().unwrap().len(), 3);
+        for wrong in [
+            r#"[{"move":[1e9,0]}]"#,
+            &format!("[{}0]", "\"release\",".repeat(60)),
+        ] {
+            assert!(ask(wrong).await.0.is_client_error(), "{wrong}");
+        }
+        assert_eq!(
+            send("POST", REMOTE, "/v1/desktop/mouse", false).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn the_trackpad_needs_the_token_too() {
+        let (code, page) = ask(REMOTE, "/trackpad", true).await;
+        assert_eq!(code, StatusCode::OK);
+        // Everything the page asks for is there
+        for file in page.split('"').filter(|part| part.starts_with("trackpad/")) {
+            assert_eq!(
+                ask(REMOTE, &format!("/{file}"), true).await.0,
+                StatusCode::OK,
+                "{file}"
+            );
+        }
+        assert_eq!(ask(REMOTE, "/trackpad", false).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            ask(REMOTE, "/trackpad/agent.toml", true).await.0,
+            StatusCode::NOT_FOUND
         );
     }
 

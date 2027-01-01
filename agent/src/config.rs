@@ -34,6 +34,9 @@ pub struct Config {
     /// The apps it may type in.
     #[serde(default)]
     pub typing: Vec<String>,
+    /// Whether it may move the mouse, and click in the apps below.
+    #[serde(default)]
+    pub mouse: bool,
     /// The apps it may open there, by the name of their file. No others.
     #[serde(default)]
     pub apps: Apps,
@@ -95,6 +98,11 @@ impl Config {
                  # Never in a terminal, whatever it says here.\nkeys = {}\ntyping = {}\n",
                 self.keys,
                 value(&self.typing)?
+            )?;
+            write!(
+                text,
+                "\n# Whether they may move the mouse, and click in those apps. Not in a terminal either.\nmouse = {}\n",
+                self.mouse
             )?;
         }
         if !self.containers.is_empty() {
@@ -177,6 +185,7 @@ mod tests {
         config.apps = crate::apps::tests::allowed();
         config.keys = true;
         config.typing = vec!["My Game.desktop".to_owned()];
+        config.mouse = true;
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
         let old = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();

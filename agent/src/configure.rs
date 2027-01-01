@@ -86,6 +86,7 @@ async fn ask(
         let installed = apps::installed(Path::new(&person.home));
         new.apps = ask_apps(&old.apps, &installed, &person.name)?;
         (new.keys, new.typing) = ask_keys(&new, &installed)?;
+        new.mouse = ask_mouse(&new, &installed)?;
         new.desktop_user = (!new.apps.is_empty()).then_some(person.name);
     }
     println!("\n{}", summary(&new));
@@ -425,6 +426,21 @@ fn ask_keys(config: &Config, installed: &[Installed]) -> Result<(bool, Vec<Strin
     Ok((true, tick("In which ones may they type, too?", lines)?))
 }
 
+/// Whether they may use the mouse.
+fn ask_mouse(config: &Config, installed: &[Installed]) -> Result<bool, InquireError> {
+    // The same apps as for typing
+    if typing_lines(config, installed).is_empty() {
+        return Ok(false);
+    }
+    println!(
+        "\nThe mouse moves everywhere, but it only clicks and scrolls in the apps you picked, never in a\n\
+         terminal or on a locked screen. In a file manager, a click can also open or delete files."
+    );
+    Confirm::new("May they use the mouse, with a trackpad on the Remote?")
+        .with_default(config.mouse)
+        .prompt()
+}
+
 /// The apps to type in. No terminals, and a warning for what has one inside.
 fn typing_lines(config: &Config, installed: &[Installed]) -> Vec<(Choice<String>, bool)> {
     config
@@ -482,10 +498,11 @@ fn summary(config: &Config) -> String {
     let apps: Vec<_> = config.apps.values().cloned().collect();
     let typing = config.typing.iter().filter_map(|id| config.apps.get(id).cloned());
     format!(
-        "{text}\nApps:        {}\nKeys:        {}\nTyping in:   {}\n",
+        "{text}\nApps:        {}\nKeys:        {}\nTyping in:   {}\nMouse:       {}\n",
         list(apps),
         if config.keys { "yes" } else { "no" },
         list(typing.collect()),
+        if config.mouse { "yes" } else { "no" },
     )
 }
 
@@ -601,6 +618,7 @@ mod tests {
             apps: apps::tests::allowed(),
             keys: true,
             typing: vec!["org.gnome.Nautilus.desktop".to_owned()],
+            mouse: true,
         };
         assert_eq!(
             summary(&config),
@@ -609,7 +627,8 @@ mod tests {
              Containers:  adguardhome: restart\n             jellyfin: start, stop, restart\n\
              Apps:        My Game, Files\n\
              Keys:        yes\n\
-             Typing in:   Files\n"
+             Typing in:   Files\n\
+             Mouse:       yes\n"
         );
     }
 
@@ -636,6 +655,7 @@ mod tests {
             apps: installed.iter().map(|a| (a.id.clone(), a.name.clone())).collect(),
             keys: true,
             typing: vec!["files".to_owned(), "term".to_owned()],
+            mouse: false,
         };
         let lines: Vec<_> = typing_lines(&config, &installed)
             .into_iter()

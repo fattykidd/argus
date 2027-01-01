@@ -43,6 +43,9 @@ pub struct Desktop {
     pub can_press: bool,
     #[serde(default)]
     pub can_type: bool,
+    /// Whether they allow the mouse.
+    #[serde(default)]
+    pub can_point: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
@@ -89,6 +92,52 @@ pub enum Task {
     Window(Direction),
     /// Close the window in front, if it's of this app.
     Close(String),
+    /// Use the mouse.
+    Point(Vec<Step>),
+}
+
+/// Something to do with the mouse.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Step {
+    Move(f64, f64),
+    Scroll(f64, f64),
+    /// The finger let go, so a page may roll on.
+    ScrollEnd,
+    /// A button goes down, and stays down until the release.
+    Press(MouseButton),
+    Release,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MouseButton {
+    Left,
+    Right,
+}
+
+impl Step {
+    /// The farthest to go at once. More than any screen.
+    const FAR: f64 = 20_000.0;
+
+    pub fn is_sane(self) -> bool {
+        match self {
+            Self::Move(x, y) | Self::Scroll(x, y) => x.abs() <= Self::FAR && y.abs() <= Self::FAR,
+            Self::ScrollEnd | Self::Press(_) | Self::Release => true,
+        }
+    }
+
+    /// As the extension knows it
+    fn for_extension(self) -> (&'static str, f64, f64) {
+        match self {
+            Self::Move(x, y) => ("move", x, y),
+            Self::Scroll(x, y) => ("scroll", x, y),
+            Self::ScrollEnd => ("scroll-end", 0.0, 0.0),
+            Self::Press(MouseButton::Left) => ("press-left", 0.0, 0.0),
+            Self::Press(MouseButton::Right) => ("press-right", 0.0, 0.0),
+            Self::Release => ("release", 0.0, 0.0),
+        }
+    }
 }
 
 /// How that went.
@@ -160,6 +209,7 @@ pub async fn ask_for(socket: &Path, task: Task) -> Result<Outcome> {
         Task::Window(Direction::Next) => ("/windows/next".to_owned(), String::new()),
         Task::Window(Direction::Previous) => ("/windows/previous".to_owned(), String::new()),
         Task::Close(id) => (format!("/apps/{}/close", http::encode(&id)), String::new()),
+        Task::Point(steps) => ("/mouse".to_owned(), serde_json::to_string(&steps)?),
     };
     let Ok((code, _)) = http::send_text_to_file(socket, &path, text).await else {
         return Ok(Outcome::NobodyThere);
@@ -195,6 +245,8 @@ trait Extension {
     fn close_window(&self, apps: &[String]) -> zbus::Result<bool>;
     fn press(&self, apps: &[String], key: &str) -> zbus::Result<bool>;
     fn r#type(&self, apps: &[String], text: &str) -> zbus::Result<bool>;
+    // For this one they have to be under the mouse instead.
+    fn point(&self, apps: &[String], steps: &[(&str, f64, f64)]) -> zbus::Result<bool>;
 }
 
 impl Shell {
@@ -254,6 +306,10 @@ impl Shell {
                     .await?
             }
             Task::Close(id) => extension.close_window(std::slice::from_ref(id)).await?,
+            Task::Point(steps) => {
+                let steps: Vec<_> = steps.iter().map(|step| step.for_extension()).collect();
+                extension.point(apps, &steps).await?
+            }
         })
     }
 
@@ -297,20 +353,20 @@ pub struct Rules {
     pub keys: Vec<String>,
     /// The ones to type in.
     pub typing: Vec<String>,
+    /// The ones to click in, and whether there is a mouse at all.
+    pub mouse: Option<Vec<String>>,
     /// What "back" is, where that isn't Escape.
     pub back: BTreeMap<String, Key>,
 }
 
 impl Rules {
-    /// Terminals are left out of everything with keys: whoever presses Up and Enter there runs a
-    /// command.
-    pub fn new(apps: Apps, keys: bool, typing: &[String], installed: &[Installed]) -> Self {
+    /// Terminals are left out of everything with keys and the mouse: whoever presses Up and Enter
+    /// there runs a command, and a click can paste one.
+    pub fn new(apps: Apps, keys: bool, typing: &[String], mouse: bool, installed: &[Installed]) -> Self {
         let is_terminal = |id: &String| installed.iter().any(|app| app.id == *id && app.is_terminal);
-        let keys: Vec<String> = apps
-            .keys()
-            .filter(|id| keys && !is_terminal(id))
-            .cloned()
-            .collect();
+        let safe: Vec<String> = apps.keys().filter(|id| !is_terminal(id)).cloned().collect();
+        let mouse = mouse.then(|| safe.clone());
+        let keys = if keys { safe } else { Vec::new() };
         let typing = keys.iter().filter(|id| typing.contains(id)).cloned().collect();
         let back = installed
             .iter()
@@ -320,6 +376,7 @@ impl Rules {
             apps,
             keys,
             typing,
+            mouse,
             back,
         }
     }
@@ -343,6 +400,7 @@ pub async fn serve(socket: &Path, rules: Rules, shell: Shell) -> Result<()> {
         .route("/keys/{key}/{times}", post(press))
         .route("/type", post(type_text))
         .route("/windows/{direction}", post(window))
+        .route("/mouse", post(point))
         .with_state(Arc::new(Helper { rules, shell }));
     info!("ready");
     axum::serve(listener, app).await?;
@@ -359,6 +417,7 @@ async fn running(State(helper): State<Arc<Helper>>) -> Json<Desktop> {
         // The agent fills these in, also when there is no helper to ask.
         can_press: false,
         can_type: false,
+        can_point: false,
     })
 }
 
@@ -407,6 +466,25 @@ async fn press(State(helper): State<Arc<Helper>>, UrlPath((key, times)): UrlPath
 
 async fn type_text(State(helper): State<Arc<Helper>>, text: String) -> StatusCode {
     helper.control(&helper.rules.typing, Task::Type(text)).await
+}
+
+/// This comes many times a second, so it doesn't ask first whether the desktop is ready.
+async fn point(State(helper): State<Arc<Helper>>, steps: String) -> StatusCode {
+    let Ok(steps) = serde_json::from_str(&steps) else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let Some(apps) = &helper.rules.mouse else {
+        return StatusCode::FORBIDDEN;
+    };
+    match helper.shell.control(apps, &Task::Point(steps)).await {
+        Ok(true) => StatusCode::OK,
+        Ok(false) => StatusCode::CONFLICT,
+        Err(_) if helper.shell.running().await.is_err() => StatusCode::SERVICE_UNAVAILABLE,
+        Err(error) => {
+            warn!("can't use the mouse: {error:#}");
+            StatusCode::BAD_GATEWAY
+        }
+    }
 }
 
 impl Helper {
@@ -593,6 +671,13 @@ pub mod tests {
         fn r#type(&self, apps: Vec<String>, text: String) -> bool {
             self.run(&apps, &format!("'{text}'"))
         }
+        /// As if the mouse is always on what is in front
+        fn point(&self, apps: Vec<String>, steps: Vec<(String, f64, f64)>) -> bool {
+            steps.iter().all(|(kind, x, y)| match kind.as_str() {
+                "move" => true,
+                _ => self.run(&apps, &format!("{kind} {x} {y}")),
+            })
+        }
     }
 
     fn installed_app(id: &str, is_terminal: bool, back: Option<Key>) -> Installed {
@@ -611,6 +696,7 @@ pub mod tests {
             allowed(),
             true,
             &["My Game.desktop".to_owned()],
+            true,
             &[installed_app(FILES, false, Some(Key::ParentFolder))],
         )
     }
@@ -701,20 +787,49 @@ pub mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn clicks_only_where_it_may() {
+        let (socket, done) = start("mouse").await;
+        let click = vec![
+            Step::Move(3.5, -2.0),
+            Step::Press(MouseButton::Left),
+            Step::Release,
+        ];
+        let ask = async |task| ask_for(&socket, task).await.unwrap();
+        assert_eq!(ask(Task::Point(vec![Step::Move(9.0, 9.0)])).await, Outcome::Done);
+        assert_eq!(ask(Task::Point(click.clone())).await, Outcome::OtherInFront);
+        ask(Task::Open(FILES.to_owned())).await;
+        assert_eq!(ask(Task::Point(click)).await, Outcome::Done);
+        assert_eq!(
+            done.lock().unwrap()[1..],
+            [
+                "press-left 0 0 in org.gnome.Nautilus.desktop",
+                "release 0 0 in org.gnome.Nautilus.desktop"
+            ]
+        );
+    }
+
     #[test]
     fn no_keys_in_a_terminal() {
         let game = "My Game.desktop".to_owned();
         let typing = [game.clone(), FILES.to_owned(), "unknown.desktop".to_owned()];
-        let rules = Rules::new(allowed(), true, &typing, &[installed_app(&game, true, None)]);
+        let rules = Rules::new(
+            allowed(),
+            true,
+            &typing,
+            true,
+            &[installed_app(&game, true, None)],
+        );
         assert_eq!(
             (rules.keys, rules.typing),
             (vec![FILES.to_owned()], vec![FILES.to_owned()])
         );
+        assert_eq!(rules.mouse, Some(vec![FILES.to_owned()]));
         // Opening it is still fine
         assert!(rules.apps.contains_key(&game));
         // Without keys there is no typing either
-        let rules = Rules::new(allowed(), false, &typing, &[]);
-        assert!(rules.keys.is_empty() && rules.typing.is_empty());
+        let rules = Rules::new(allowed(), false, &typing, false, &[]);
+        assert!(rules.keys.is_empty() && rules.typing.is_empty() && rules.mouse.is_none());
     }
 
     #[tokio::test]

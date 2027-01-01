@@ -25,6 +25,8 @@ What the agent can do so far:
 | `POST /v1/desktop/windows/{next or previous}` | Goes to another window of the app in front |
 | `POST /v1/desktop/close` | Closes the window in front, on the second press within 5 seconds |
 | `POST /v1/desktop/keys/{key}` | Presses an arrow, Enter, Escape, Back, Tab, F6, Backspace or Find in the app in front |
+| `POST /v1/desktop/mouse` | Moves the mouse, and clicks or scrolls in an app you allow |
+| `GET /trackpad` | The page with the trackpad, for the Remote |
 | `POST /v1/desktop/type` | Types a text in the app in front: `{"text": "hello"}` |
 
 Everything except the status is off until you allow it, with `sudo /usr/local/bin/argus-agent configure` on the PC.
@@ -46,6 +48,10 @@ Everything except the status is off until you allow it, with `sudo /usr/local/bi
 - Keys and typing each have a switch of their own. They only work in the apps you allow, while one of those is in front, and
   never in a terminal. What was typed isn't logged. Whoever can type in an app can do most of what you can do in it, so
   leave it off for programming tools with a terminal inside, and don't type passwords this way.
+- The mouse has a switch too. It moves everywhere, but only clicks and scrolls on a window of an app you allow. Never in a
+  terminal, on a locked screen, or on what GNOME draws itself, such as the top bar. The
+  only exception is the menu of a title bar. Something you drag can't be dropped on
+  another app either. In a file manager, a click can open, move or delete files, just like your own.
 - Beszel is only looked at, with an account of its own that can't change anything. The Remote keeps that login, as it keeps
   the token.
 - What a Remote may do can only be changed on the PC itself, with sudo.
@@ -126,7 +132,7 @@ The Remote takes over that screen when you add it, and then it's yours to change
 command, for a button you make yourself. To get a new screen, also after allowing keys or
 typing, remove it from the Remote and add it again.
 
-| Desktop | Opens apps | To the front, windows, keys and typing |
+| Desktop | Opens apps | To the front, windows, keys, typing and mouse |
 |---|---|---|
 | GNOME 46 and newer | Yes | Yes, with the extension that comes with the agent |
 | Others | Launches them, like a click on their icon. Not tried yet | Not yet |
@@ -138,6 +144,25 @@ gnome-extensions enable argus@fattykidd.github.io
 ```
 
 In many apps, such as a browser, **Next section** (F6) jumps from the address bar to the page and back.
+
+### Trackpad
+
+Turn on the mouse in `configure`, run the setup of the driver again, and add **trackpad** to a page. Needs GNOME, and a
+Remote with firmware 2.14 or newer.
+
+| On the trackpad | On the PC |
+|---|---|
+| Slide | Moves the mouse. The faster, the farther |
+| Tap, or tap twice | Click, or double click |
+| Tap, then slide at once | Drags |
+| Hold | Right-click |
+| The strip on the right | Scrolls |
+
+With keys allowed, the D-pad, OK, Back and Channel work as they do on the apps screen. **Home** closes the trackpad. Without
+keys, Back closes it.
+
+The PC serves the page itself, so it goes over the same encrypted connection as everything else. If a button is still held
+when the connection is lost, the PC lets go of it after 5 seconds.
 
 ### Readings from Beszel
 
@@ -170,7 +195,9 @@ boards that's **Advanced > APM Configuration > Power On By PCI-E**.
 
 The readings come from [Beszel](https://github.com/henrygd/beszel) by Henry Dollman (henrygd).
 Container updates are the work of [What's Up Docker](https://github.com/getwud/wud).
-The idea comes from [uc-intg-htpc](https://github.com/mase1981/uc-intg-htpc) by Meir Miyara (mase1981).
+The trackpad follows two others: [PC Trackpad](https://github.com/andysub/Unfolded-track-pad) by andysub, who was first, and the
+one over the network in uc-intg-htpc by Meir Miyara.
+The idea for Argus comes from [uc-intg-htpc](https://github.com/mase1981/uc-intg-htpc) by Meir Miyara (mase1981).
 The driver is built with Unfolded Circle's [Rust SDK](https://github.com/unfoldedcircle/integration-rust-sdk).
 
 ## License

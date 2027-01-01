@@ -6,7 +6,7 @@
   },
   "icon": "uc:integration",
   "description": {
-    "en": "Check on your Linux PCs, wake them, turn them off, and control their apps and containers."
+    "en": "Check on your Linux PCs, wake them, turn them off, and control their apps, mouse and containers."
   },
   "developer": {
     "name": "fattykidd",

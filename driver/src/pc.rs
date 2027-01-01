@@ -20,6 +20,7 @@ use crate::config::{Beszel, Pc, PcApp, PcContainer};
 use crate::containers::Containers;
 use crate::display::Display;
 use crate::pin::Fingerprint;
+use crate::trackpad;
 use crate::wake::wake;
 
 /// How often to ask the agent, normally and while something is going on.
@@ -128,6 +129,10 @@ pub async fn add(
     } else {
         Some(add_apps(&device, &running).await?)
     };
+
+    if running.pc.can_point {
+        device.add_entity(trackpad::page(&running.pc), NoCommands).await?;
+    }
 
     if let Some(beszel) = running.pc.beszel.clone().filter(|b| !b.shown.is_empty()) {
         let readings = add_readings(&device, &running.pc, &beszel).await?;

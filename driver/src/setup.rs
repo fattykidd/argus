@@ -290,6 +290,7 @@ async fn connect(input: &InputValues) -> Result<Pc, String> {
         mac_addresses: status.mac_addresses,
         can_press: desktop.can_press,
         can_type: desktop.can_type,
+        can_point: desktop.can_point,
         beszel: None,
         apps: desktop
             .apps

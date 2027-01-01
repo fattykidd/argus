@@ -398,6 +398,7 @@ mod tests {
                 front: Some("Files.desktop".to_owned()),
                 can_press: true,
                 can_type: true,
+                can_point: true,
             })
         };
         let mut apps = Apps::default();
@@ -455,6 +456,7 @@ mod tests {
             apps: (0..14).map(|number| app(&format!("App {number}"))).collect(),
             can_press,
             can_type,
+            can_point: false,
             beszel: None,
         }
     }

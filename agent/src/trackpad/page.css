@@ -1,0 +1,95 @@
+* {
+  box-sizing: border-box;
+  /* Every touch is for the PC, never for scrolling or selecting this page. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5vw;
+  padding: 3vw;
+  background: #000;
+  color: #efefef;
+  font: 5vw/1.4 Poppins, sans-serif;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  gap: 4vw;
+  white-space: nowrap;
+}
+
+header span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#status {
+  color: #a3a3a3;
+}
+
+#status.problem {
+  color: #fac775;
+}
+
+main {
+  display: flex;
+  flex: 1;
+  gap: 2.5vw;
+  min-height: 0;
+}
+
+#pad,
+#strip,
+button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4vw;
+  background: #191c1c;
+  color: #8f8f8f;
+  text-align: center;
+}
+
+#pad {
+  flex: 1;
+  font-size: 4vw;
+}
+
+#strip {
+  width: 17vw;
+  font-size: 4vw;
+  writing-mode: vertical-rl;
+}
+
+footer {
+  display: flex;
+  gap: 2.5vw;
+  height: 13vh;
+}
+
+button {
+  flex: 1;
+  color: #efefef;
+  font: inherit;
+}
+
+.touched {
+  background: #2d3333;
+}
+
+#pad.dragging {
+  background: #1f3a34;
+}

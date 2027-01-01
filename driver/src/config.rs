@@ -31,6 +31,9 @@ pub struct Pc {
     pub can_press: bool,
     #[serde(default)]
     pub can_type: bool,
+    /// Whether it allowed the mouse then, so there is a trackpad.
+    #[serde(default)]
+    pub can_point: bool,
     /// The same PC in Beszel, if it's followed there.
     #[serde(default)]
     pub beszel: Option<Beszel>,

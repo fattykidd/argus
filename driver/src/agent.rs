@@ -81,6 +81,8 @@ pub struct Desktop {
     pub can_press: bool,
     #[serde(default)]
     pub can_type: bool,
+    #[serde(default)]
+    pub can_point: bool,
 }
 
 /// An app that the PC's settings allow.

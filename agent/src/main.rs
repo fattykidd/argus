@@ -17,6 +17,7 @@ mod power;
 mod secrets;
 mod server;
 mod system;
+mod trackpad;
 mod wud;
 
 use std::path::Path;
@@ -87,6 +88,6 @@ async fn run_apps() -> Result<()> {
     let shell = Shell::find(&desktops).await?;
     let home = std::env::var("HOME").context("nobody's home")?;
     let installed = apps::installed(Path::new(&home));
-    let rules = Rules::new(config.apps, config.keys, &config.typing, &installed);
+    let rules = Rules::new(config.apps, config.keys, &config.typing, config.mouse, &installed);
     apps::serve(Path::new(apps::SOCKET), rules, shell).await
 }

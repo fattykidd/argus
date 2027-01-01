@@ -9,6 +9,7 @@ mod display;
 mod pc;
 pub mod pin;
 pub mod setup;
+mod trackpad;
 mod wake;
 
 use std::collections::HashMap;
