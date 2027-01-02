@@ -31,6 +31,10 @@ if [ -d /usr/share/gnome-shell ]; then
     install -d -m 755 "/usr/share/gnome-shell/extensions/$extension"
     install -m 644 "$source"/* "/usr/share/gnome-shell/extensions/$extension/"
 fi
+if [ -d /usr/share/kwin ]; then
+    install -d -m 755 /usr/local/share/applications
+    install -m 644 "$here/argus-agent.desktop" /usr/local/share/applications/
+fi
 # Leave the folder's own permissions alone if it's there
 [ -d /etc/polkit-1/rules.d ] || install -d -m 755 /etc/polkit-1/rules.d
 install -m 644 "$here/50-argus.rules" /etc/polkit-1/rules.d/50-argus.rules

@@ -1,0 +1,8 @@
+# Not an app for the menu. Older versions of KDE only let a program press keys and move the mouse
+# if a file like this one asks for it.
+[Desktop Entry]
+Type=Application
+Name=Argus
+Exec=/usr/local/bin/argus-agent
+NoDisplay=true
+X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input

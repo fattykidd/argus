@@ -324,7 +324,10 @@ impl Shell {
                 return match task {
                     Task::Window(direction) => kde.other_window(apps, *direction).await,
                     Task::Close(id) => kde.close(id).await,
-                    _ => bail!("only GNOME can do this so far"),
+                    Task::Press(key, times) => kde.press(apps, *key, *times).await,
+                    Task::Type(text) => kde.type_text(apps, text).await,
+                    Task::Point(steps) => kde.point(apps, steps).await,
+                    Task::Open(id) => kde.raise(id).await,
                 };
             }
             Self::Basic => bail!("only GNOME and KDE can do this so far"),
@@ -524,18 +527,22 @@ async fn type_text(State(helper): State<Arc<Helper>>, text: String) -> StatusCod
 
 /// This comes many times a second, so it doesn't ask first whether the desktop is ready.
 async fn point(State(helper): State<Arc<Helper>>, steps: String) -> StatusCode {
-    let Ok(steps) = serde_json::from_str(&steps) else {
+    let Ok(steps) = serde_json::from_str::<Vec<Step>>(&steps) else {
         return StatusCode::BAD_REQUEST;
     };
     let Some(apps) = &helper.rules.mouse else {
         return StatusCode::FORBIDDEN;
     };
+    let has_click = steps.iter().any(|step| matches!(step, Step::Press(_)));
     match helper.shell.control(apps, &Task::Point(steps)).await {
         Ok(true) => StatusCode::OK,
         Ok(false) => StatusCode::CONFLICT,
         Err(_) if helper.shell.check_ready().await.is_err() => StatusCode::SERVICE_UNAVAILABLE,
         Err(error) => {
-            warn!("can't use the mouse: {error:#}");
+            // Once for a click, and not for every move: those come many times a second.
+            if has_click {
+                warn!("can't use the mouse: {error:#}");
+            }
             StatusCode::BAD_GATEWAY
         }
     }

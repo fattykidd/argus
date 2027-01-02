@@ -20,6 +20,7 @@ use crate::wud::{Known, Login, Wud};
 
 const APPS: &str = "argus-apps.service";
 const GNOME: &str = "/usr/share/gnome-shell";
+const KDE: &str = "/usr/share/kwin";
 const APPS_FOLDER: &str = "/etc/tmpfiles.d/argus-apps.conf";
 const KEYS: &str = "up and down to move, space to tick, enter to go on";
 /// Stopping one of these can take the internet down with it, so suggest restart only.
@@ -86,8 +87,8 @@ async fn ask(
     if let Some(person) = Person::at_this_desktop(old.desktop_user.as_deref()) {
         let installed = apps::installed(Path::new(&person.home));
         new.apps = ask_apps(&old.apps, &installed, &person.name)?;
-        // Only GNOME can do these so far.
-        if Path::new(GNOME).exists() {
+        // Only these desktops can do that so far.
+        if [GNOME, KDE].iter().any(|folder| Path::new(folder).exists()) {
             (new.keys, new.typing) = ask_keys(&new, &installed)?;
             new.mouse = ask_mouse(&new, &installed)?;
         } else {

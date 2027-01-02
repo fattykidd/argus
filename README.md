@@ -44,13 +44,13 @@ Everything except the status is off until you allow it, with `sudo /usr/local/bi
 - The helper also keeps the login of What's Up Docker, in a file that only root can read.
 - The Remote gets to see only those containers, and never their settings, which may hold passwords.
 - Apps are opened by another small helper, which runs as you while you are logged in. It opens only the apps you allow, with
-  nothing added to them, and never while the screen is locked (on GNOME).
+  nothing added to them, and never while the screen is locked (on GNOME and KDE).
 - Keys and typing each have a switch of their own. They only work in the apps you allow, while one of those is in front, and
   never in a terminal. What was typed isn't logged. Whoever can type in an app can do most of what you can do in it, so
   leave it off for programming tools with a terminal inside, and don't type passwords this way.
 - The mouse has a switch too. It moves everywhere, but only clicks and scrolls on a window of an app you allow. Never in a
-  terminal, on a locked screen, or on what GNOME draws itself, such as the top bar. The
-  only exception is the menu of a title bar. Something you drag can't be dropped on
+  terminal, on a locked screen, or on what the desktop draws itself, such as the top bar or the panel. The
+  only exception is the menu of a title bar on GNOME. Something you drag can't be dropped on
   another app either. In a file manager, a click can open, move or delete files, just like your own.
 - Beszel is only looked at, with an account of its own that can't change anything. The Remote keeps that login, as it keeps
   the token.
@@ -135,7 +135,7 @@ typing, remove it from the Remote and add it again.
 | Desktop | Opens apps | To the front, windows, keys, typing and mouse |
 |---|---|---|
 | GNOME 46 and newer | Yes | Yes, with the extension that comes with the agent |
-| KDE Plasma | Yes | To the front, next window and closing. Not keys, typing or the mouse yet |
+| KDE Plasma 6 | Yes | Yes. Typing needs a recent version: KWin's input interface has to be version 6 |
 | Others | Launches them, like a click on their icon | Not yet |
 
 On GNOME, log out and back in once after the install, and turn the extension on:
@@ -148,8 +148,8 @@ In many apps, such as a browser, **Next section** (F6) jumps from the address ba
 
 ### Trackpad
 
-Turn on the mouse in `configure`, run the setup of the driver again, and add **trackpad** to a page. Needs GNOME, and a
-Remote with firmware 2.14 or newer.
+Turn on the mouse in `configure`, run the setup of the driver again, and add **trackpad** to a page. Needs GNOME or
+KDE, and a Remote with firmware 2.14 or newer.
 
 | On the trackpad | On the PC |
 |---|---|
@@ -200,6 +200,9 @@ The trackpad follows two others: [PC Trackpad](https://github.com/andysub/Unfold
 one over the network in uc-intg-htpc by Meir Miyara.
 The idea for Argus comes from [uc-intg-htpc](https://github.com/mase1981/uc-intg-htpc) by Meir Miyara (mase1981).
 The driver is built with Unfolded Circle's [Rust SDK](https://github.com/unfoldedcircle/integration-rust-sdk).
+
+KDE's input interface is described in `agent/src/kde/fake-input.xml`, by Martin Gräßlin and the KDE project
+(LGPL-2.1-or-later).
 
 ## License
 

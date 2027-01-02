@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use axum_server::Handle;
 use axum_server::tls_rustls::RustlsConfig;
 use serde::Deserialize;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::apps::{self, Apps, Desktop, Direction, Key, Outcome, Step, Task};
 use crate::config::Config;
@@ -288,8 +288,9 @@ impl Controls {
             Ok(Outcome::Done) => Ok(Json(Press::Accepted)),
             Ok(Outcome::NobodyThere) => Err(StatusCode::CONFLICT),
             Ok(Outcome::OtherInFront) => Err(StatusCode::PRECONDITION_FAILED),
+            // The helper says in its own log what was wrong.
             Err(error) => {
-                warn!("that didn't work on the desktop: {error:#}");
+                debug!("that didn't work on the desktop: {error:#}");
                 Err(StatusCode::BAD_GATEWAY)
             }
         }
