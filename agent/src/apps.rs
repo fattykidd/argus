@@ -24,6 +24,7 @@ use tracing::{info, warn};
 use zbus::proxy;
 
 use crate::http;
+use crate::kde::Kde;
 
 /// Made by systemd, for the person in the settings to write in and the agent to read.
 pub const SOCKET: &str = "/run/argus-apps/apps.sock";
@@ -224,11 +225,22 @@ pub async fn ask_for(socket: &Path, task: Task) -> Result<Outcome> {
     }
 }
 
+/// What can be seen of a desktop.
+#[derive(Debug, Default)]
+struct View {
+    /// The open apps, or `None` if this desktop doesn't say.
+    open: Option<Vec<String>>,
+    /// The app in front. Empty if that's none, or if this desktop doesn't say.
+    front: String,
+}
+
 /// How to open an app depends on the desktop.
 #[derive(Clone)]
 pub enum Shell {
     /// Through our extension, because GNOME lets nobody else take the focus.
     Gnome(zbus::Connection),
+    /// Through scripts that KWin runs.
+    Kde(Kde),
     /// Any other: launch it, like a click on its icon.
     Basic,
 }
@@ -253,42 +265,69 @@ trait Extension {
 
 impl Shell {
     /// `desktops` is XDG_CURRENT_DESKTOP, such as "GNOME" or "ubuntu:GNOME".
-    pub async fn find(desktops: &str) -> Result<Self> {
-        if desktops
-            .split(':')
-            .any(|desktop| desktop.eq_ignore_ascii_case("gnome"))
-        {
+    pub async fn find(desktops: &str, installed: &[Installed]) -> Result<Self> {
+        let is = |name: &str| {
+            desktops
+                .split(':')
+                .any(|desktop| desktop.eq_ignore_ascii_case(name))
+        };
+        if is("gnome") {
             Ok(Self::Gnome(zbus::Connection::session().await?))
+        } else if is("kde") {
+            Ok(Self::Kde(Kde::connect(installed).await?))
         } else {
             Ok(Self::Basic)
         }
     }
 
-    /// The open apps, or `None` if this desktop doesn't say. An error means it's not ready.
-    async fn running(&self) -> Result<Option<Vec<String>>> {
+    /// An error means that nobody is logged in, or that the screen is locked.
+    async fn check_ready(&self) -> Result<()> {
         match self {
             // The extension is off while the screen is locked, so then this fails.
-            Self::Gnome(session) => Ok(Some(ExtensionProxy::new(session).await?.running().await?)),
-            Self::Basic => Ok(None),
+            Self::Gnome(session) => {
+                ExtensionProxy::new(session).await?.running().await?;
+                Ok(())
+            }
+            Self::Kde(kde) => kde.check_ready().await,
+            Self::Basic => Ok(()),
         }
     }
 
-    /// The app in front. Empty if this desktop doesn't say.
-    async fn front(&self) -> String {
-        match self {
-            // An extension from before 0.7 doesn't know this, until the next login.
-            Self::Gnome(session) => match ExtensionProxy::new(session).await {
-                Ok(extension) => extension.front().await.unwrap_or_default(),
-                Err(_) => String::new(),
-            },
-            Self::Basic => String::new(),
-        }
+    /// What is open, and what is in front. An error means the same as above.
+    async fn look(&self) -> Result<View> {
+        Ok(match self {
+            Self::Gnome(session) => {
+                let extension = ExtensionProxy::new(session).await?;
+                View {
+                    open: Some(extension.running().await?),
+                    // An extension from before 0.7 doesn't know this, until the next login.
+                    front: extension.front().await.unwrap_or_default(),
+                }
+            }
+            Self::Kde(kde) => {
+                kde.check_ready().await?;
+                let (open, front) = kde.look().await?;
+                View {
+                    open: Some(open),
+                    front,
+                }
+            }
+            Self::Basic => View::default(),
+        })
     }
 
     /// What goes to the app in front. False if that's none of `apps`.
     async fn control(&self, apps: &[String], task: &Task) -> Result<bool> {
-        let Self::Gnome(session) = self else {
-            bail!("only GNOME can do this so far");
+        let session = match self {
+            Self::Gnome(session) => session,
+            Self::Kde(kde) => {
+                return match task {
+                    Task::Window(direction) => kde.other_window(apps, *direction).await,
+                    Task::Close(id) => kde.close(id).await,
+                    _ => bail!("only GNOME can do this so far"),
+                };
+            }
+            Self::Basic => bail!("only GNOME and KDE can do this so far"),
         };
         let extension = ExtensionProxy::new(session).await?;
         Ok(match task {
@@ -322,29 +361,38 @@ impl Shell {
                     bail!("GNOME doesn't know {id}");
                 }
             }
-            Self::Basic => {
-                // In a scope of its own, so the app stays open when this helper restarts.
-                let launched = tokio::process::Command::new("systemd-run")
-                    .args([
-                        "--user",
-                        "--scope",
-                        "--quiet",
-                        "--collect",
-                        "gtk-launch",
-                        "--",
-                        id,
-                    ])
-                    .stdin(Stdio::null())
-                    .status()
-                    .await
-                    .context("can't run systemd-run")?;
-                if !launched.success() {
-                    bail!("gtk-launch can't open {id}");
+            Self::Kde(kde) => {
+                if !kde.raise(id).await? {
+                    launch(id).await?;
                 }
             }
+            Self::Basic => launch(id).await?,
         }
         Ok(())
     }
+}
+
+/// Start an app, like a click on its icon.
+async fn launch(id: &str) -> Result<()> {
+    // In a scope of its own, so the app stays open when this helper restarts.
+    let launched = tokio::process::Command::new("systemd-run")
+        .args([
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "gtk-launch",
+            "--",
+            id,
+        ])
+        .stdin(Stdio::null())
+        .status()
+        .await
+        .context("can't run systemd-run")?;
+    if !launched.success() {
+        bail!("gtk-launch can't open {id}");
+    }
+    Ok(())
 }
 
 /// What the settings allow on the desktop.
@@ -413,11 +461,12 @@ pub async fn serve(socket: &Path, rules: Rules, shell: Shell) -> Result<()> {
 }
 
 async fn running(State(helper): State<Arc<Helper>>) -> Json<Desktop> {
-    let running = helper.shell.running().await;
-    let front = helper.shell.front().await;
+    let view = helper.shell.look().await;
+    let is_ready = view.is_ok();
+    let View { open, front } = view.unwrap_or_default();
     Json(Desktop {
-        is_ready: running.is_ok(),
-        apps: list(&helper.rules.apps, running.ok().flatten().as_deref()),
+        is_ready,
+        apps: list(&helper.rules.apps, open.as_deref()),
         front: helper.rules.apps.contains_key(&front).then_some(front),
         // The agent fills these in, also when there is no helper to ask.
         can_press: false,
@@ -432,7 +481,7 @@ async fn open(State(helper): State<Arc<Helper>>, UrlPath(id): UrlPath<String>) -
         warn!("refused to open {id:?}: not in the settings");
         return StatusCode::FORBIDDEN;
     }
-    if let Err(error) = helper.shell.running().await {
+    if let Err(error) = helper.shell.check_ready().await {
         warn!("can't open {id}, the desktop isn't ready: {error:#}");
         return StatusCode::SERVICE_UNAVAILABLE;
     }
@@ -461,8 +510,8 @@ async fn window(State(helper): State<Arc<Helper>>, UrlPath(direction): UrlPath<D
 async fn press(State(helper): State<Arc<Helper>>, UrlPath((key, times)): UrlPath<(Key, u8)>) -> StatusCode {
     let key = match key {
         Key::Back => {
-            let front = helper.shell.front().await;
-            helper.rules.back.get(&front).copied().unwrap_or(Key::Escape)
+            let view = helper.shell.look().await.unwrap_or_default();
+            helper.rules.back.get(&view.front).copied().unwrap_or(Key::Escape)
         }
         other => other,
     };
@@ -484,7 +533,7 @@ async fn point(State(helper): State<Arc<Helper>>, steps: String) -> StatusCode {
     match helper.shell.control(apps, &Task::Point(steps)).await {
         Ok(true) => StatusCode::OK,
         Ok(false) => StatusCode::CONFLICT,
-        Err(_) if helper.shell.running().await.is_err() => StatusCode::SERVICE_UNAVAILABLE,
+        Err(_) if helper.shell.check_ready().await.is_err() => StatusCode::SERVICE_UNAVAILABLE,
         Err(error) => {
             warn!("can't use the mouse: {error:#}");
             StatusCode::BAD_GATEWAY
@@ -500,7 +549,7 @@ impl Helper {
         {
             return StatusCode::FORBIDDEN;
         }
-        if self.shell.running().await.is_err() {
+        if self.shell.check_ready().await.is_err() {
             return StatusCode::SERVICE_UNAVAILABLE;
         }
         match self.shell.control(apps, &task).await {
@@ -526,6 +575,8 @@ pub struct Installed {
     pub has_terminal: bool,
     /// What "back" is in it, if that isn't Escape.
     pub back: Option<Key>,
+    /// What its windows call themselves, if that isn't the name of its file.
+    pub window_name: Option<String>,
 }
 
 /// The apps in this person's menu, by name.
@@ -615,6 +666,7 @@ fn read_entry(id: String, text: &str) -> Option<Installed> {
         } else {
             None
         },
+        window_name: entry.get("StartupWMClass").map(|name| (*name).to_owned()),
     })
 }
 
@@ -692,6 +744,7 @@ pub mod tests {
             is_terminal,
             has_terminal: false,
             back,
+            window_name: None,
         }
     }
 
@@ -920,9 +973,12 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn only_gnome_needs_the_extension() {
-        for other in ["KDE", "Budgie", "", "XFCE"] {
-            assert!(matches!(Shell::find(other).await, Ok(Shell::Basic)), "{other}");
+    async fn other_desktops_only_launch() {
+        for other in ["Budgie:Other", "X-Cinnamon", "", "XFCE"] {
+            assert!(
+                matches!(Shell::find(other, &[]).await, Ok(Shell::Basic)),
+                "{other}"
+            );
         }
     }
 }

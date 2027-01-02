@@ -19,6 +19,7 @@ use crate::power::Action;
 use crate::wud::{Known, Login, Wud};
 
 const APPS: &str = "argus-apps.service";
+const GNOME: &str = "/usr/share/gnome-shell";
 const APPS_FOLDER: &str = "/etc/tmpfiles.d/argus-apps.conf";
 const KEYS: &str = "up and down to move, space to tick, enter to go on";
 /// Stopping one of these can take the internet down with it, so suggest restart only.
@@ -60,7 +61,7 @@ pub async fn run(path: &Path, wud_path: &Path) -> Result<()> {
         "Saved, and the agent is using it. The old settings are in {}.bak.",
         path.display()
     );
-    if old.apps.is_empty() && !new.apps.is_empty() && Path::new("/usr/share/gnome-shell").exists() {
+    if old.apps.is_empty() && !new.apps.is_empty() && Path::new(GNOME).exists() {
         println!(
             "\nGNOME needs its Argus extension for the apps. Log out and back in once, then run this without sudo:\n  \
              gnome-extensions enable argus@fattykidd.github.io"
@@ -85,8 +86,13 @@ async fn ask(
     if let Some(person) = Person::at_this_desktop(old.desktop_user.as_deref()) {
         let installed = apps::installed(Path::new(&person.home));
         new.apps = ask_apps(&old.apps, &installed, &person.name)?;
-        (new.keys, new.typing) = ask_keys(&new, &installed)?;
-        new.mouse = ask_mouse(&new, &installed)?;
+        // Only GNOME can do these so far.
+        if Path::new(GNOME).exists() {
+            (new.keys, new.typing) = ask_keys(&new, &installed)?;
+            new.mouse = ask_mouse(&new, &installed)?;
+        } else {
+            (new.keys, new.typing, new.mouse) = (false, Vec::new(), false);
+        }
         new.desktop_user = (!new.apps.is_empty()).then_some(person.name);
     }
     println!("\n{}", summary(&new));
@@ -640,6 +646,7 @@ mod tests {
             is_terminal,
             has_terminal,
             back: None,
+            window_name: None,
         };
         let installed = [
             app("code", false, true),

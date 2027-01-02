@@ -47,7 +47,10 @@ systemctl restart argus-agent
 systemctl try-restart argus-containers
 # The apps helper runs as the person in the settings, if there is one
 person=$(sed -n 's/^desktop_user = "\(.*\)"$/\1/p' /etc/argus/agent.toml)
-[ -z "$person" ] || systemctl --user --machine="$person@.host" try-restart argus-apps || true
+if [ -n "$person" ]; then
+    systemctl --user --machine="$person@.host" daemon-reload || true
+    systemctl --user --machine="$person@.host" try-restart argus-apps || true
+fi
 
 echo "The Argus agent is running."
 if [ "$first" = yes ]; then

@@ -13,6 +13,7 @@ mod confirm;
 mod containers;
 mod docker;
 mod http;
+mod kde;
 mod power;
 mod secrets;
 mod server;
@@ -85,9 +86,9 @@ async fn run_containers() -> Result<()> {
 async fn run_apps() -> Result<()> {
     let config = Config::load(Path::new(CONFIG_FILE))?;
     let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    let shell = Shell::find(&desktops).await?;
     let home = std::env::var("HOME").context("nobody's home")?;
     let installed = apps::installed(Path::new(&home));
+    let shell = Shell::find(&desktops, &installed).await?;
     let rules = Rules::new(config.apps, config.keys, &config.typing, config.mouse, &installed);
     apps::serve(Path::new(apps::SOCKET), rules, shell).await
 }

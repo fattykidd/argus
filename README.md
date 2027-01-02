@@ -135,7 +135,8 @@ typing, remove it from the Remote and add it again.
 | Desktop | Opens apps | To the front, windows, keys, typing and mouse |
 |---|---|---|
 | GNOME 46 and newer | Yes | Yes, with the extension that comes with the agent |
-| Others | Launches them, like a click on their icon. Not tried yet | Not yet |
+| KDE Plasma | Yes | To the front, next window and closing. Not keys, typing or the mouse yet |
+| Others | Launches them, like a click on their icon | Not yet |
 
 On GNOME, log out and back in once after the install, and turn the extension on:
 
