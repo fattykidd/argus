@@ -24,13 +24,17 @@ install -d -m 700 -o argus -g argus /var/lib/argus
 install -m 644 "$here/argus-agent.service" "$here/argus-containers.service" /etc/systemd/system/
 install -d -m 755 /etc/systemd/user
 install -m 644 "$here/argus-apps.service" /etc/systemd/user/
-if [ -d /usr/share/gnome-shell ]; then
+# The extensions for the desktops that need one
+for desktop in gnome cinnamon; do
+    share=/usr/share/cinnamon
+    [ "$desktop" = cinnamon ] || share=/usr/share/gnome-shell
+    [ -d "$share" ] || continue
     extension=argus@fattykidd.github.io
-    source="$here/$extension"
-    [ -d "$source" ] || source="$here/../../desktop/gnome/$extension"
-    install -d -m 755 "/usr/share/gnome-shell/extensions/$extension"
-    install -m 644 "$source"/* "/usr/share/gnome-shell/extensions/$extension/"
-fi
+    source="$here/desktop/$desktop/$extension"
+    [ -d "$source" ] || source="$here/../../desktop/$desktop/$extension"
+    install -d -m 755 "$share/extensions/$extension"
+    install -m 644 "$source"/* "$share/extensions/$extension/"
+done
 if [ -d /usr/share/kwin ]; then
     install -d -m 755 /usr/local/share/applications
     install -m 644 "$here/argus-agent.desktop" /usr/local/share/applications/

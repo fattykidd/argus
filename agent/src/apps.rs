@@ -237,8 +237,8 @@ struct View {
 /// How to open an app depends on the desktop.
 #[derive(Clone)]
 pub enum Shell {
-    /// Through our extension, because GNOME lets nobody else take the focus.
-    Gnome(zbus::Connection),
+    /// GNOME and Cinnamon, through our extension, because they let nobody else take the focus.
+    Extension(zbus::Connection),
     /// Through scripts that KWin runs.
     Kde(Kde),
     /// Any other: launch it, like a click on its icon.
@@ -271,8 +271,8 @@ impl Shell {
                 .split(':')
                 .any(|desktop| desktop.eq_ignore_ascii_case(name))
         };
-        if is("gnome") {
-            Ok(Self::Gnome(zbus::Connection::session().await?))
+        if is("gnome") || is("x-cinnamon") {
+            Ok(Self::Extension(zbus::Connection::session().await?))
         } else if is("kde") {
             Ok(Self::Kde(Kde::connect(installed).await?))
         } else {
@@ -284,7 +284,7 @@ impl Shell {
     async fn check_ready(&self) -> Result<()> {
         match self {
             // The extension is off while the screen is locked, so then this fails.
-            Self::Gnome(session) => {
+            Self::Extension(session) => {
                 ExtensionProxy::new(session).await?.running().await?;
                 Ok(())
             }
@@ -296,7 +296,7 @@ impl Shell {
     /// What is open, and what is in front. An error means the same as above.
     async fn look(&self) -> Result<View> {
         Ok(match self {
-            Self::Gnome(session) => {
+            Self::Extension(session) => {
                 let extension = ExtensionProxy::new(session).await?;
                 View {
                     open: Some(extension.running().await?),
@@ -319,7 +319,7 @@ impl Shell {
     /// What goes to the app in front. False if that's none of `apps`.
     async fn control(&self, apps: &[String], task: &Task) -> Result<bool> {
         let session = match self {
-            Self::Gnome(session) => session,
+            Self::Extension(session) => session,
             Self::Kde(kde) => {
                 return match task {
                     Task::Window(direction) => kde.other_window(apps, *direction).await,
@@ -330,7 +330,7 @@ impl Shell {
                     Task::Open(id) => kde.raise(id).await,
                 };
             }
-            Self::Basic => bail!("only GNOME and KDE can do this so far"),
+            Self::Basic => bail!("this desktop can't do that yet"),
         };
         let extension = ExtensionProxy::new(session).await?;
         Ok(match task {
@@ -359,9 +359,9 @@ impl Shell {
 
     async fn open(&self, id: &str) -> Result<()> {
         match self {
-            Self::Gnome(session) => {
+            Self::Extension(session) => {
                 if !ExtensionProxy::new(session).await?.open(id).await? {
-                    bail!("GNOME doesn't know {id}");
+                    bail!("the desktop doesn't know {id}");
                 }
             }
             Self::Kde(kde) => {
@@ -661,12 +661,15 @@ fn read_entry(id: String, text: &str) -> Option<Installed> {
     let name = entry.get("Name").filter(|name| !name.is_empty())?;
     let categories = entry.get("Categories").copied().unwrap_or_default();
     let is_a = |category| categories.split(';').any(|c| c == category);
+    // Mint's Files doesn't call itself a file manager.
+    let opens = entry.get("MimeType").copied().unwrap_or_default();
+    let opens_folders = opens.split(';').any(|kind| kind == "inode/directory");
     Some(Installed {
         id,
         name: (*name).to_owned(),
         is_terminal: is_a("TerminalEmulator") || is("Terminal", "true"),
         has_terminal: is_a("IDE"),
-        back: if is_a("FileManager") {
+        back: if is_a("FileManager") || (is_a("Core") && opens_folders) {
             Some(Key::ParentFolder)
         } else if is_a("WebBrowser") {
             Some(Key::PreviousPage)
@@ -784,7 +787,7 @@ pub mod tests {
         let at = socket.clone();
         tokio::spawn(async move {
             let _fake = fake;
-            serve(&at, rules(), Shell::Gnome(session)).await
+            serve(&at, rules(), Shell::Extension(session)).await
         });
         while tokio::net::UnixStream::connect(&socket).await.is_err() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -934,7 +937,11 @@ pub mod tests {
         );
         write(
             system.join("code.desktop"),
-            &app("Code", "Categories=Development;IDE;"),
+            &app("Code", "Categories=Development;IDE;\nMimeType=inode/directory;"),
+        );
+        write(
+            system.join("nemo.desktop"),
+            &app("Nemo", "Categories=GTK;Core;\nMimeType=inode/directory;x/y;"),
         );
         write(
             system.join("term.desktop"),
@@ -974,6 +981,7 @@ pub mod tests {
                     Some(Key::PreviousPage)
                 ),
                 ("kde-kate.desktop", "Kate", false, false, None),
+                ("nemo.desktop", "Nemo", false, false, Some(Key::ParentFolder)),
                 ("term.desktop", "Term", true, false, None),
             ]
         );
@@ -981,7 +989,7 @@ pub mod tests {
 
     #[tokio::test]
     async fn other_desktops_only_launch() {
-        for other in ["Budgie:Other", "X-Cinnamon", "", "XFCE"] {
+        for other in ["Budgie:Other", "MATE", "", "XFCE"] {
             assert!(
                 matches!(Shell::find(other, &[]).await, Ok(Shell::Basic)),
                 "{other}"

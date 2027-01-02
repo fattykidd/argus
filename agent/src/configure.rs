@@ -21,6 +21,7 @@ use crate::wud::{Known, Login, Wud};
 const APPS: &str = "argus-apps.service";
 const GNOME: &str = "/usr/share/gnome-shell";
 const KDE: &str = "/usr/share/kwin";
+const CINNAMON: &str = "/usr/share/cinnamon";
 const APPS_FOLDER: &str = "/etc/tmpfiles.d/argus-apps.conf";
 const KEYS: &str = "up and down to move, space to tick, enter to go on";
 /// Stopping one of these can take the internet down with it, so suggest restart only.
@@ -62,11 +63,18 @@ pub async fn run(path: &Path, wud_path: &Path) -> Result<()> {
         "Saved, and the agent is using it. The old settings are in {}.bak.",
         path.display()
     );
-    if old.apps.is_empty() && !new.apps.is_empty() && Path::new(GNOME).exists() {
-        println!(
-            "\nGNOME needs its Argus extension for the apps. Log out and back in once, then run this without sudo:\n  \
-             gnome-extensions enable argus@fattykidd.github.io"
-        );
+    if old.apps.is_empty() && !new.apps.is_empty() {
+        if Path::new(GNOME).exists() {
+            println!(
+                "\nGNOME needs its Argus extension for the apps. Log out and back in once, then run this without sudo:\n  \
+                 gnome-extensions enable argus@fattykidd.github.io"
+            );
+        }
+        if Path::new(CINNAMON).exists() {
+            println!(
+                "\nCinnamon needs its Argus extension for the apps. Turn it on in System Settings > Extensions > Argus."
+            );
+        }
     }
     Ok(())
 }
@@ -88,7 +96,10 @@ async fn ask(
         let installed = apps::installed(Path::new(&person.home));
         new.apps = ask_apps(&old.apps, &installed, &person.name)?;
         // Only these desktops can do that so far.
-        if [GNOME, KDE].iter().any(|folder| Path::new(folder).exists()) {
+        if [GNOME, KDE, CINNAMON]
+            .iter()
+            .any(|folder| Path::new(folder).exists())
+        {
             (new.keys, new.typing) = ask_keys(&new, &installed)?;
             new.mouse = ask_mouse(&new, &installed)?;
         } else {

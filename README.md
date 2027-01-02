@@ -3,7 +3,7 @@
 Check on and control Linux PCs from an Unfolded Circle Remote.
 
 - **Agent** (`agent/`): runs on each PC and answers the Remote.
-- **GNOME extension** (`desktop/gnome/`): brings apps to the front, which GNOME lets nobody else do.
+- **Extensions** (`desktop/`): bring apps to the front on GNOME and Cinnamon, which let nobody else do that.
 - **Driver** (`driver/`): runs on the Remote. It shows each PC with a status line and buttons.
 
 What the agent can do so far:
@@ -44,13 +44,13 @@ Everything except the status is off until you allow it, with `sudo /usr/local/bi
 - The helper also keeps the login of What's Up Docker, in a file that only root can read.
 - The Remote gets to see only those containers, and never their settings, which may hold passwords.
 - Apps are opened by another small helper, which runs as you while you are logged in. It opens only the apps you allow, with
-  nothing added to them, and never while the screen is locked (on GNOME and KDE).
+  nothing added to them, and never while the screen is locked (on GNOME, KDE and Cinnamon).
 - Keys and typing each have a switch of their own. They only work in the apps you allow, while one of those is in front, and
   never in a terminal. What was typed isn't logged. Whoever can type in an app can do most of what you can do in it, so
   leave it off for programming tools with a terminal inside, and don't type passwords this way.
 - The mouse has a switch too. It moves everywhere, but only clicks and scrolls on a window of an app you allow. Never in a
   terminal, on a locked screen, or on what the desktop draws itself, such as the top bar or the panel. The
-  only exception is the menu of a title bar on GNOME. Something you drag can't be dropped on
+  only exception is the menu of a title bar on GNOME and Cinnamon. Something you drag can't be dropped on
   another app either. In a file manager, a click can open, move or delete files, just like your own.
 - Beszel is only looked at, with an account of its own that can't change anything. The Remote keeps that login, as it keeps
   the token.
@@ -136,6 +136,7 @@ typing, remove it from the Remote and add it again.
 |---|---|---|
 | GNOME 46 and newer | Yes | Yes, with the extension that comes with the agent |
 | KDE Plasma 6 | Yes | Yes. Typing needs a recent version: KWin's input interface has to be version 6 |
+| Cinnamon 6.0 and newer | Yes | Yes, with the extension that comes with the agent |
 | Others | Launches them, like a click on their icon | Not yet |
 
 On GNOME, log out and back in once after the install, and turn the extension on:
@@ -144,12 +145,14 @@ On GNOME, log out and back in once after the install, and turn the extension on:
 gnome-extensions enable argus@fattykidd.github.io
 ```
 
+On Cinnamon, turn it on in **System Settings > Extensions > Argus**. No need to log out.
+
 In many apps, such as a browser, **Next section** (F6) jumps from the address bar to the page and back.
 
 ### Trackpad
 
-Turn on the mouse in `configure`, run the setup of the driver again, and add **trackpad** to a page. Needs GNOME or
-KDE, and a Remote with firmware 2.14 or newer.
+Turn on the mouse in `configure`, run the setup of the driver again, and add **trackpad** to a page. Needs GNOME,
+KDE or Cinnamon, and a Remote with firmware 2.14 or newer.
 
 | On the trackpad | On the PC |
 |---|---|
