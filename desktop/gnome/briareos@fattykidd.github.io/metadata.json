@@ -1,0 +1,7 @@
+{
+    "uuid": "briareos@fattykidd.github.io",
+    "name": "Briareos",
+    "description": "Lets the Briareos agent open apps on this PC, or bring them to the front if they are open.",
+    "url": "https://github.com/fattykidd/uc-intg-briareos",
+    "shell-version": ["46", "47", "48", "49", "50", "51"]
+}

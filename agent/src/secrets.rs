@@ -23,7 +23,7 @@ impl Secrets {
         getrandom::fill(&mut bytes).map_err(|e| anyhow!("no random numbers: {e}"))?;
         let token = hex(&bytes);
 
-        let certificate = rcgen::generate_simple_self_signed(vec!["argus-agent".to_owned()])?;
+        let certificate = rcgen::generate_simple_self_signed(vec!["briareos-agent".to_owned()])?;
         write_private(&dir.join("certificate.pem"), &certificate.cert.pem())?;
         write_private(&dir.join("key.pem"), &certificate.signing_key.serialize_pem())?;
         write_private(&dir.join("token.sha256"), &hash(&token))?;
@@ -33,7 +33,7 @@ impl Secrets {
 
     pub fn load(dir: &Path) -> Result<Self> {
         let token_hash = fs::read_to_string(dir.join("token.sha256"))
-            .context("no token yet: run `argus-agent setup` first")?;
+            .context("no token yet: run `briareos-agent setup` first")?;
         Ok(Self {
             certificate: dir.join("certificate.pem"),
             key: dir.join("key.pem"),
@@ -78,7 +78,7 @@ pub mod tests {
 
     /// Secrets in a new temporary folder, with the token that opens them.
     pub fn temporary(name: &str) -> (Secrets, String) {
-        let dir = std::env::temp_dir().join(format!("argus-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("briareos-{name}-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let (token, _) = Secrets::create(&dir).unwrap();
         (Secrets::load(&dir).unwrap(), token)

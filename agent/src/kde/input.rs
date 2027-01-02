@@ -76,8 +76,11 @@ impl Input {
         let (globals, mut queue) = registry_queue_init::<Nothing>(&connection)?;
         let device: OrgKdeKwinFakeInput = globals
             .bind(&queue.handle(), 4..=TAKES_LETTERS, ())
-            .context("KWin doesn't take keys from Argus")?;
-        device.authenticate("Argus".to_owned(), "To control this PC from a Remote".to_owned());
+            .context("KWin doesn't take keys from Briareos")?;
+        device.authenticate(
+            "Briareos".to_owned(),
+            "To control this PC from a Remote".to_owned(),
+        );
         queue.roundtrip(&mut Nothing)?;
         Ok(Self { device, queue })
     }

@@ -19,7 +19,7 @@ use zbus::{interface, proxy};
 use self::input::Input;
 use crate::apps::{Direction, Installed, Key, MouseButton, Step};
 
-const PATH: &str = "/io/github/fattykidd/Argus";
+const PATH: &str = "/io/github/fattykidd/Briareos";
 const PATIENCE: Duration = Duration::from_secs(2);
 /// A button that is held lets go if nothing comes any more.
 const LET_GO: Duration = Duration::from_secs(5);
@@ -121,7 +121,7 @@ type Waiting = Arc<Mutex<HashMap<String, oneshot::Sender<String>>>>;
 /// Where the scripts send their answers.
 struct Answers(Waiting);
 
-#[interface(name = "io.github.fattykidd.Argus.Answers")]
+#[interface(name = "io.github.fattykidd.Briareos.Answers")]
 impl Answers {
     fn take(&self, job: &str, answer: String) {
         let mut waiting = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -410,13 +410,13 @@ impl Kde {
     /// Have KWin run a script that ends with an `answer`.
     async fn run(&self, script: &str) -> Result<String> {
         let number = self.jobs.fetch_add(1, Ordering::Relaxed);
-        let job = format!("argus-{}-{number}", std::process::id());
+        let job = format!("briareos-{}-{number}", std::process::id());
         let us = self
             .session
             .unique_name()
             .context("there's no connection to the desktop")?;
         let script = format!(
-            "{START}{script}callDBus('{us}', '{PATH}', 'io.github.fattykidd.Argus.Answers', 'Take', '{job}', answer);\n"
+            "{START}{script}callDBus('{us}', '{PATH}', 'io.github.fattykidd.Briareos.Answers', 'Take', '{job}', answer);\n"
         );
         let file = self.folder.join(format!("{job}.js"));
         tokio::fs::write(&file, script).await?;

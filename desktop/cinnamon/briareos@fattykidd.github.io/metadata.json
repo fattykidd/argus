@@ -1,0 +1,7 @@
+{
+    "uuid": "briareos@fattykidd.github.io",
+    "name": "Briareos",
+    "description": "Lets the Briareos agent open and control the apps you allow.",
+    "url": "https://github.com/fattykidd/uc-intg-briareos",
+    "cinnamon-version": ["6.0", "6.2", "6.4", "6.6", "6.8"]
+}

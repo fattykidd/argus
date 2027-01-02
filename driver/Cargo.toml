@@ -1,5 +1,5 @@
 [package]
-name = "argus-driver"
+name = "briareos-driver"
 description = "Shows and controls Linux PCs on an Unfolded Circle Remote"
 version.workspace = true
 edition.workspace = true

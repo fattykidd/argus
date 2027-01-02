@@ -1,5 +1,5 @@
-# Settings for the Argus agent. The easy way to change them:
-#   sudo /usr/local/bin/argus-agent configure
+# Settings for the Briareos agent. The easy way to change them:
+#   sudo /usr/local/bin/briareos-agent configure
 
 # The address and port to listen on.
 listen = "0.0.0.0:9180"

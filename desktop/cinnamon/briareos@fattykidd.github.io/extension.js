@@ -1,4 +1,4 @@
-// Opens and controls apps for the Argus agent.
+// Opens and controls apps for the Briareos agent.
 //
 // The sister of the one for GNOME, for the same agent. Everything that touches an app comes with
 // the list of apps it's meant for, and does nothing if another one is in front. The mouse moves
@@ -14,11 +14,11 @@ const St = imports.gi.St;
 
 const Main = imports.ui.main;
 
-const NAME = 'io.github.fattykidd.Argus';
-const PATH = '/io/github/fattykidd/Argus';
+const NAME = 'io.github.fattykidd.Briareos';
+const PATH = '/io/github/fattykidd/Briareos';
 const INTERFACE = `
 <node>
-  <interface name="io.github.fattykidd.Argus">
+  <interface name="io.github.fattykidd.Briareos">
     <method name="Running">
       <arg type="as" direction="out" name="apps"/>
     </method>

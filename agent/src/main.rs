@@ -1,10 +1,10 @@
-//! Argus agent: answers a paired Remote over an encrypted connection.
+//! Briareos agent: answers a paired Remote over an encrypted connection.
 //!
-//! `argus-agent configure` asks what a Remote may do here, and saves it.
-//! `argus-agent setup` makes the certificate and the secret token.
-//! `argus-agent run` starts the server; systemd does this for you.
-//! `argus-agent run-containers` starts the helper that talks to Docker; systemd does this too.
-//! `argus-agent run-apps` starts the helper that opens apps, as the person who is logged in.
+//! `briareos-agent configure` asks what a Remote may do here, and saves it.
+//! `briareos-agent setup` makes the certificate and the secret token.
+//! `briareos-agent run` starts the server; systemd does this for you.
+//! `briareos-agent run-containers` starts the helper that talks to Docker; systemd does this too.
+//! `briareos-agent run-apps` starts the helper that opens apps, as the person who is logged in.
 
 mod apps;
 mod config;
@@ -31,10 +31,10 @@ use crate::docker::Docker;
 use crate::secrets::Secrets;
 use crate::wud::{Login, Wud};
 
-const CONFIG_FILE: &str = "/etc/argus/agent.toml";
+const CONFIG_FILE: &str = "/etc/briareos/agent.toml";
 /// The login of What's Up Docker. Only root can read it, so the agent can't.
-const WUD_FILE: &str = "/etc/argus/wud.toml";
-const STATE_DIR: &str = "/var/lib/argus";
+const WUD_FILE: &str = "/etc/briareos/wud.toml";
+const STATE_DIR: &str = "/var/lib/briareos";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -51,7 +51,7 @@ async fn main() -> Result<()> {
         Some("run") => run().await,
         Some("run-containers") => run_containers().await,
         Some("run-apps") => run_apps().await,
-        _ => bail!("usage: argus-agent configure | setup | run | run-containers | run-apps"),
+        _ => bail!("usage: briareos-agent configure | setup | run | run-containers | run-apps"),
     }
 }
 

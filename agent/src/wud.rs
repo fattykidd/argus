@@ -299,7 +299,7 @@ pub mod tests {
     #[test]
     fn only_root_can_read_the_login() {
         use std::os::unix::fs::PermissionsExt;
-        let path = std::env::temp_dir().join(format!("argus-wud-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("briareos-wud-{}.toml", std::process::id()));
         assert!(Login::load(&path).unwrap().is_none());
         let mut login = Login {
             address: ([127, 0, 0, 1], 3000).into(),

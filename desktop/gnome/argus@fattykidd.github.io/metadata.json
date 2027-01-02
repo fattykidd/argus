@@ -1,7 +1,0 @@
-{
-    "uuid": "argus@fattykidd.github.io",
-    "name": "Argus",
-    "description": "Lets the Argus agent open apps on this PC, or bring them to the front if they are open.",
-    "url": "https://github.com/fattykidd/argus",
-    "shell-version": ["46", "47", "48", "49", "50", "51"]
-}

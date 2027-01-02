@@ -27,7 +27,7 @@ use crate::http;
 use crate::kde::Kde;
 
 /// Made by systemd, for the person in the settings to write in and the agent to read.
-pub const SOCKET: &str = "/run/argus-apps/apps.sock";
+pub const SOCKET: &str = "/run/briareos-apps/apps.sock";
 
 /// The apps that may be opened: the name of the app's file, and what it's called.
 pub type Apps = BTreeMap<String, String>;
@@ -246,9 +246,9 @@ pub enum Shell {
 }
 
 #[proxy(
-    interface = "io.github.fattykidd.Argus",
-    default_service = "io.github.fattykidd.Argus",
-    default_path = "/io/github/fattykidd/Argus"
+    interface = "io.github.fattykidd.Briareos",
+    default_service = "io.github.fattykidd.Briareos",
+    default_path = "/io/github/fattykidd/Briareos"
 )]
 trait Extension {
     fn running(&self) -> zbus::Result<Vec<String>>;
@@ -712,7 +712,7 @@ pub mod tests {
         }
     }
 
-    #[zbus::interface(name = "io.github.fattykidd.Argus")]
+    #[zbus::interface(name = "io.github.fattykidd.Briareos")]
     impl FakeExtension {
         fn running(&self) -> Vec<String> {
             self.0.lock().unwrap().clone()
@@ -777,13 +777,13 @@ pub mod tests {
             .server(zbus::Guid::generate())
             .unwrap()
             .p2p()
-            .serve_at("/io/github/fattykidd/Argus", FakeExtension(done.clone()))
+            .serve_at("/io/github/fattykidd/Briareos", FakeExtension(done.clone()))
             .unwrap()
             .build();
         let session = zbus::connection::Builder::unix_stream(ours).p2p().build();
         let (fake, session) = tokio::try_join!(fake, session).unwrap();
 
-        let socket = std::env::temp_dir().join(format!("argus-apps-{name}-{}.sock", std::process::id()));
+        let socket = std::env::temp_dir().join(format!("briareos-apps-{name}-{}.sock", std::process::id()));
         let at = socket.clone();
         tokio::spawn(async move {
             let _fake = fake;
@@ -916,7 +916,7 @@ pub mod tests {
 
     #[test]
     fn finds_what_is_in_the_menu() {
-        let root = std::env::temp_dir().join(format!("argus-menu-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("briareos-menu-{}", std::process::id()));
         let (own, system) = (root.join("own"), root.join("system"));
         let write = |path: PathBuf, text: &str| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

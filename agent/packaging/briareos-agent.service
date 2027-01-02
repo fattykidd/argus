@@ -1,12 +1,12 @@
 [Unit]
-Description=Argus agent
+Description=Briareos agent
 Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/argus-agent run
-User=argus
-Group=argus
+ExecStart=/usr/local/bin/briareos-agent run
+User=briareos
+Group=briareos
 Restart=on-failure
 RestartSec=5
 

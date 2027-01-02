@@ -1,6 +1,6 @@
 //! The trackpad, as a Remote gets to see it. The PC itself doesn't have to be there.
 
-use argus_driver::config::Pc;
+use briareos_driver::config::Pc;
 use serde_json::{Value, json};
 use ucr_integration::config::{ConfigStore, DeviceStore};
 use ucr_integration::{DriverMetadata, Integration};
@@ -16,7 +16,7 @@ async fn trackpad(can_point: bool, can_press: bool) -> Option<Value> {
     });
     let pc: Pc = serde_json::from_value(pc).unwrap();
     let name = format!(
-        "argus-trackpad-{can_point}-{can_press}-{}.json",
+        "briareos-trackpad-{can_point}-{can_press}-{}.json",
         std::process::id()
     );
     let file = std::env::temp_dir().join(name);
@@ -32,7 +32,7 @@ async fn trackpad(can_point: bool, can_press: bool) -> Option<Value> {
         .await
         .unwrap();
     let address = integration.local_addr();
-    tokio::spawn(argus_driver::follow(integration.handle(), pcs.clone()));
+    tokio::spawn(briareos_driver::follow(integration.handle(), pcs.clone()));
     tokio::spawn(integration.run_until(std::future::pending()));
     pcs.settled().await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;

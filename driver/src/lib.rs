@@ -1,4 +1,4 @@
-//! Argus driver: Linux PCs on an Unfolded Circle Remote.
+//! Briareos driver: Linux PCs on an Unfolded Circle Remote.
 
 pub mod agent;
 mod apps;

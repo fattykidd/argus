@@ -10,14 +10,14 @@ cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 
 uv run --no-project --with cargo-zigbuild==0.25.1 --with ziglang==0.17.1 \
-    cargo-zigbuild zigbuild --release --locked --package argus-driver --target "$target"
+    cargo-zigbuild zigbuild --release --locked --package briareos-driver --target "$target"
 
-folder=target/dist/argus
+folder=target/dist/briareos
 rm -rf "$folder"
 mkdir -p "$folder/bin"
-cp "target/$target/release/argus-driver" "$folder/bin/driver"
+cp "target/$target/release/briareos-driver" "$folder/bin/driver"
 sed "s/\"version\": \"\"/\"version\": \"$version\"/" driver/driver.json > "$folder/driver.json"
 
-archive=target/dist/argus-$version-aarch64.tar.gz
+archive=target/dist/briareos-$version-aarch64.tar.gz
 tar -czf "$archive" -C "$folder" .
 echo "Ready to install: $archive"

@@ -10,13 +10,13 @@ cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 
 uv run --no-project --with cargo-zigbuild==0.25.1 --with ziglang==0.17.1 \
-    cargo-zigbuild zigbuild --release --locked --package argus-agent --target "$target.2.28"
+    cargo-zigbuild zigbuild --release --locked --package briareos-agent --target "$target.2.28"
 
-name=argus-agent-$version
+name=briareos-agent-$version
 folder=target/dist/$name
 rm -rf "$folder"
 mkdir -p "$folder"
-cp -r "target/$target/release/argus-agent" agent/packaging/* desktop "$folder/"
+cp -r "target/$target/release/briareos-agent" agent/packaging/* desktop "$folder/"
 
 archive=target/dist/$name-x86_64.tar.gz
 tar -czf "$archive" -C target/dist "$name"

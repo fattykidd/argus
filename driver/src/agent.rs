@@ -1,4 +1,4 @@
-//! Talks to the Argus agent on a PC.
+//! Talks to the Briareos agent on a PC.
 
 use std::error::Error as _;
 use std::time::Duration;

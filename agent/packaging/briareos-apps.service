@@ -1,11 +1,11 @@
 # Runs as the person who is logged in, for as long as they are.
 [Unit]
-Description=Argus apps helper
+Description=Briareos apps helper
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-ExecStart=/usr/local/bin/argus-agent run-apps
+ExecStart=/usr/local/bin/briareos-agent run-apps
 Restart=on-failure
 RestartSec=5
 

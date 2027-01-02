@@ -1,6 +1,9 @@
-# Argus
+# Briareos
 
 Check on and control Linux PCs from an Unfolded Circle Remote.
+
+Briareos was a giant of Greek myth with fifty heads and a hundred hands, which is about what it takes to look after every
+PC in the house at once.
 
 - **Agent** (`agent/`): runs on each PC and answers the Remote.
 - **Extensions** (`desktop/`): bring apps to the front on GNOME and Cinnamon, which let nobody else do that.
@@ -29,7 +32,7 @@ What the agent can do so far:
 | `GET /trackpad` | The page with the trackpad, for the Remote |
 | `POST /v1/desktop/type` | Types a text in the app in front: `{"text": "hello"}` |
 
-Everything except the status is off until you allow it, with `sudo /usr/local/bin/argus-agent configure` on the PC.
+Everything except the status is off until you allow it, with `sudo /usr/local/bin/briareos-agent configure` on the PC.
 
 ## Security
 
@@ -55,7 +58,7 @@ Everything except the status is off until you allow it, with `sudo /usr/local/bi
 - Beszel is only looked at, with an account of its own that can't change anything. The Remote keeps that login, as it keeps
   the token.
 - What a Remote may do can only be changed on the PC itself, with sudo.
-- Every press and every refused request is logged: `journalctl -u argus-agent -u argus-containers`.
+- Every press and every refused request is logged: `journalctl -u briareos-agent -u briareos-containers`.
 
 Don't make the agent reachable from the internet.
 
@@ -70,17 +73,17 @@ sudo agent/packaging/install.sh
 ```
 
 The first install asks what your Remote may do, then shows the token and the fingerprint. Copy them: the token isn't
-shown again. For a new one, run `sudo -u argus /usr/local/bin/argus-agent setup` and restart the service.
+shown again. For a new one, run `sudo -u briareos /usr/local/bin/briareos-agent setup` and restart the service.
 
 For a PC without Rust, `agent/package.sh` makes an archive. Copy it there, unpack it, and run its `install.sh` with sudo.
 
 To change what the Remote may do, at any time:
 
 ```bash
-sudo /usr/local/bin/argus-agent configure
+sudo /usr/local/bin/briareos-agent configure
 ```
 
-It saves the answers in `/etc/argus/agent.toml`, and keeps the old ones in `agent.toml.bak`.
+It saves the answers in `/etc/briareos/agent.toml`, and keeps the old ones in `agent.toml.bak`.
 
 ## Install the driver
 
@@ -100,7 +103,7 @@ the setup again.
 
 ### Updating containers
 
-Argus leaves this to [What's Up Docker](https://github.com/getwud/wud) (WUD), if it runs on the same PC with a `docker`
+Briareos leaves this to [What's Up Docker](https://github.com/getwud/wud) (WUD), if it runs on the same PC with a `docker`
 trigger. `configure` finds it, asks for its login, and asks which containers a Remote may update.
 
 WUD can also install updates by itself. To see an update first and decide yourself, give the container this label in its
@@ -142,10 +145,10 @@ typing, remove it from the Remote and add it again.
 On GNOME, log out and back in once after the install, and turn the extension on:
 
 ```bash
-gnome-extensions enable argus@fattykidd.github.io
+gnome-extensions enable briareos@fattykidd.github.io
 ```
 
-On Cinnamon, turn it on in **System Settings > Extensions > Argus**. No need to log out.
+On Cinnamon, turn it on in **System Settings > Extensions > Briareos**. No need to log out.
 
 In many apps, such as a browser, **Next section** (F6) jumps from the address bar to the page and back.
 
@@ -201,7 +204,7 @@ The readings come from [Beszel](https://github.com/henrygd/beszel) by Henry Doll
 Container updates are the work of [What's Up Docker](https://github.com/getwud/wud).
 The trackpad follows two others: [PC Trackpad](https://github.com/andysub/Unfolded-track-pad) by andysub, who was first, and the
 one over the network in uc-intg-htpc by Meir Miyara.
-The idea for Argus comes from [uc-intg-htpc](https://github.com/mase1981/uc-intg-htpc) by Meir Miyara (mase1981).
+The idea for Briareos comes from [uc-intg-htpc](https://github.com/mase1981/uc-intg-htpc) by Meir Miyara (mase1981).
 The driver is built with Unfolded Circle's [Rust SDK](https://github.com/unfoldedcircle/integration-rust-sdk).
 
 KDE's input interface is described in `agent/src/kde/fake-input.xml`, by Martin Gräßlin and the KDE project

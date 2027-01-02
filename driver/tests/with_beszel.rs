@@ -3,10 +3,10 @@
 //! The account has the role readonly. Beszel allows ten logins a minute, so don't hurry. Without an
 //! address of something with a certificate of its own, the message about that isn't tried:
 //!
-//!   BESZEL_ADDRESS=... BESZEL_EMAIL=... BESZEL_PASSWORD=... cargo test -p argus-driver -- --ignored
+//!   BESZEL_ADDRESS=... BESZEL_EMAIL=... BESZEL_PASSWORD=... cargo test -p briareos-driver -- --ignored
 
-use argus_driver::config::Pc;
-use argus_driver::setup::PcSetup;
+use briareos_driver::config::Pc;
+use briareos_driver::setup::PcSetup;
 use serde_json::json;
 use ucr_integration::config::{ConfigStore, DeviceStore};
 use ucr_integration::setup::{DeviceSetup, InputValues};
@@ -30,7 +30,7 @@ fn page(address: &str, password: &str) -> InputValues {
 #[ignore = "needs a Beszel hub"]
 async fn a_remote_shows_what_beszel_knows() {
     let (address, password) = (read("BESZEL_ADDRESS"), read("BESZEL_PASSWORD"));
-    let file = std::env::temp_dir().join(format!("argus-beszel-{}.json", std::process::id()));
+    let file = std::env::temp_dir().join(format!("briareos-beszel-{}.json", std::process::id()));
     let pcs = DeviceStore::with(ConfigStore::at(&file)).await.unwrap();
     let setup = PcSetup::new(pcs.clone());
     // As an older version stored it. Nothing listens there, so the PC itself is "Off".
@@ -81,7 +81,7 @@ async fn a_remote_shows_what_beszel_knows() {
         .await
         .unwrap();
     let address = integration.local_addr();
-    tokio::spawn(argus_driver::follow(integration.handle(), pcs.clone()));
+    tokio::spawn(briareos_driver::follow(integration.handle(), pcs.clone()));
     tokio::spawn(integration.run_until(std::future::pending()));
     pcs.settled().await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;

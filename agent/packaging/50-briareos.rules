@@ -1,4 +1,4 @@
-// Lets the Argus agent put this PC to sleep, restart it and power it off.
+// Lets the Briareos agent put this PC to sleep, restart it and power it off.
 // The "multiple-sessions" ones are for when someone is logged in at the PC.
 //
 // Left out on purpose: the "ignore-inhibit" actions. If something asked the PC
@@ -12,7 +12,7 @@ polkit.addRule(function(action, subject) {
         "org.freedesktop.login1.power-off",
         "org.freedesktop.login1.power-off-multiple-sessions"
     ];
-    if (subject.user === "argus" && allowed.indexOf(action.id) !== -1) {
+    if (subject.user === "briareos" && allowed.indexOf(action.id) !== -1) {
         return polkit.Result.YES;
     }
 });

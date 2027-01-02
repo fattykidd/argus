@@ -1,8 +1,8 @@
 {
-  "driver_id": "argus",
+  "driver_id": "briareos",
   "version": "",
   "name": {
-    "en": "Argus"
+    "en": "Briareos"
   },
   "icon": "uc:integration",
   "description": {
@@ -14,7 +14,7 @@
   },
   "setup_data_schema": {
     "title": {
-      "en": "Argus"
+      "en": "Briareos"
     },
     "settings": [
       {
@@ -25,7 +25,7 @@
         "field": {
           "label": {
             "value": {
-              "en": "Install the Argus agent on the PC, and allow this Remote's address in its settings. Have the token and the fingerprint ready. The PC must be on."
+              "en": "Install the Briareos agent on the PC, and allow this Remote's address in its settings. Have the token and the fingerprint ready. The PC must be on."
             }
           }
         }

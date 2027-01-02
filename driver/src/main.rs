@@ -1,7 +1,7 @@
 //! Starts the driver. The Remote does this when it's installed there.
 
-use argus_driver::config::Pc;
-use argus_driver::setup::PcSetup;
+use briareos_driver::config::Pc;
+use briareos_driver::setup::PcSetup;
 use tracing::info;
 use ucr_integration::config::DeviceStore;
 use ucr_integration::setup::DeviceSetupFlow;
@@ -22,7 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let integration = Integration::builder(metadata).setup(flow).bind().await?;
     info!("listening on {}", integration.local_addr());
 
-    tokio::spawn(argus_driver::follow(integration.handle(), pcs));
+    tokio::spawn(briareos_driver::follow(integration.handle(), pcs));
     integration.run_until(signal).await?;
     Ok(())
 }

@@ -39,7 +39,7 @@ impl DeviceSetup for PcSetup {
 
     async fn discover(&self, _search: &Search) -> Result<Vec<Candidate<()>>, SetupError> {
         // The agent keeps quiet to strangers, so there is nothing to find. The next page asks.
-        Ok(vec![Candidate::new("new", "A PC with the Argus agent", ())])
+        Ok(vec![Candidate::new("new", "A PC with the Briareos agent", ())])
     }
 
     async fn pair(&self, ui: &mut SetupUi, _found: ()) -> Result<Pc, SetupError> {
@@ -318,9 +318,9 @@ fn advice(error: &AgentError) -> String {
         AgentError::WrongFingerprint => "The PC answered, but its fingerprint is a different one.",
         AgentError::WrongToken => "The PC answered, but it refused the token.",
         AgentError::NotAllowed => {
-            "The PC answered, but this Remote isn't allowed to control it. Run this on the PC: sudo /usr/local/bin/argus-agent configure"
+            "The PC answered, but this Remote isn't allowed to control it. Run this on the PC: sudo /usr/local/bin/briareos-agent configure"
         }
-        AgentError::NobodyThere | AgentError::OtherInFront | AgentError::Other(_) => "The agent had a problem. Look in its log: journalctl -u argus-agent",
+        AgentError::NobodyThere | AgentError::OtherInFront | AgentError::Other(_) => "The agent had a problem. Look in its log: journalctl -u briareos-agent",
     }
     .to_owned()
 }

@@ -36,53 +36,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "argus-agent"
-version = "0.12.0"
-dependencies = [
- "anyhow",
- "axum",
- "axum-server",
- "base64",
- "getrandom 0.3.4",
- "http-body-util",
- "hyper",
- "hyper-util",
- "inquire",
- "rcgen",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "subtle",
- "tokio",
- "toml",
- "tower",
- "tracing",
- "tracing-subscriber",
- "wayland-backend",
- "wayland-client",
- "wayland-scanner",
- "zbus",
-]
-
-[[package]]
-name = "argus-driver"
-version = "0.12.0"
-dependencies = [
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "tokio",
- "tracing",
- "ucr-integration",
- "ucr-integration-testing",
- "webpki-roots",
-]
-
-[[package]]
 name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -297,6 +250,53 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "briareos-agent"
+version = "0.13.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "axum-server",
+ "base64",
+ "getrandom 0.3.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "inquire",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tokio",
+ "toml",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-scanner",
+ "zbus",
+]
+
+[[package]]
+name = "briareos-driver"
+version = "0.13.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "ucr-integration",
+ "ucr-integration-testing",
+ "webpki-roots",
 ]
 
 [[package]]

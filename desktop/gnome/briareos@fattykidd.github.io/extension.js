@@ -1,4 +1,4 @@
-// Opens and controls apps for the Argus agent.
+// Opens and controls apps for the Briareos agent.
 //
 // GNOME doesn't let programs outside the shell take the focus or press keys, so this part has to
 // live inside it. Everything that touches an app comes with the list of apps it's meant for, and
@@ -17,11 +17,11 @@ import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const NAME = 'io.github.fattykidd.Argus';
-const PATH = '/io/github/fattykidd/Argus';
+const NAME = 'io.github.fattykidd.Briareos';
+const PATH = '/io/github/fattykidd/Briareos';
 const INTERFACE = `
 <node>
-  <interface name="io.github.fattykidd.Argus">
+  <interface name="io.github.fattykidd.Briareos">
     <method name="Running">
       <arg type="as" direction="out" name="apps"/>
     </method>
@@ -351,7 +351,7 @@ class Apps {
     }
 }
 
-export default class ArgusExtension extends Extension {
+export default class BriareosExtension extends Extension {
     enable() {
         this._apps = new Apps();
         this._object = Gio.DBusExportedObject.wrapJSObject(INTERFACE, this._apps);

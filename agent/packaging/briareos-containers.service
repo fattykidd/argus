@@ -1,15 +1,15 @@
 [Unit]
-Description=Argus containers helper
+Description=Briareos containers helper
 After=docker.service
 
 [Service]
-ExecStart=/usr/local/bin/argus-agent run-containers
+ExecStart=/usr/local/bin/briareos-agent run-containers
 # Docker only listens to root. In return this helper answers nobody but the agent, through a
 # file that only the agent's group can open. It talks to What's Up Docker on this PC, and the
 # rest of the network is out of its reach.
 User=root
-Group=argus
-RuntimeDirectory=argus
+Group=briareos
+RuntimeDirectory=briareos
 RuntimeDirectoryMode=0750
 UMask=0117
 Restart=on-failure

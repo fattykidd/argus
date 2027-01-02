@@ -1,7 +1,7 @@
 //! Sleep, restart and power off, through the system's own login service (logind).
 //!
 //! The agent has no rights of its own to do this. The polkit rule in
-//! packaging/50-argus.rules allows its user these three things only.
+//! packaging/50-briareos.rules allows its user these three things only.
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

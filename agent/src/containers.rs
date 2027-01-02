@@ -25,7 +25,7 @@ use crate::docker::{ContainerAction, Docker, Found};
 use crate::http;
 use crate::wud::{Known, Wud};
 
-pub const SOCKET: &str = "/run/argus/containers.sock";
+pub const SOCKET: &str = "/run/briareos/containers.sock";
 /// WUD looks for updates a few times a week, so there is no need to ask it every second.
 const ASK_WUD_AFTER: Duration = Duration::from_secs(60);
 
@@ -281,7 +281,7 @@ pub mod tests {
 
     async fn start_with(name: &str, wud: Option<Wud>) -> (PathBuf, Calls) {
         let (docker, calls) = fake_docker(name);
-        let socket = std::env::temp_dir().join(format!("argus-helper-{name}-{}.sock", std::process::id()));
+        let socket = std::env::temp_dir().join(format!("briareos-helper-{name}-{}.sock", std::process::id()));
         let at = socket.clone();
         tokio::spawn(async move { serve(&at, allowed(), docker, wud).await });
         while tokio::net::UnixStream::connect(&socket).await.is_err() {

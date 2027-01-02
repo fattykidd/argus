@@ -1,4 +1,4 @@
-//! `argus-agent configure`: asks what a Remote may do here, and saves the answers.
+//! `briareos-agent configure`: asks what a Remote may do here, and saves the answers.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -18,18 +18,18 @@ use crate::docker::{ContainerAction, Docker, Found};
 use crate::power::Action;
 use crate::wud::{Known, Login, Wud};
 
-const APPS: &str = "argus-apps.service";
+const APPS: &str = "briareos-apps.service";
 const GNOME: &str = "/usr/share/gnome-shell";
 const KDE: &str = "/usr/share/kwin";
 const CINNAMON: &str = "/usr/share/cinnamon";
-const APPS_FOLDER: &str = "/etc/tmpfiles.d/argus-apps.conf";
+const APPS_FOLDER: &str = "/etc/tmpfiles.d/briareos-apps.conf";
 const KEYS: &str = "up and down to move, space to tick, enter to go on";
 /// Stopping one of these can take the internet down with it, so suggest restart only.
 const KEEPS_THE_INTERNET_UP: [&str; 4] = ["adguard", "pihole", "pi-hole", "unbound"];
 
 pub async fn run(path: &Path, wud_path: &Path) -> Result<()> {
     if std::fs::metadata("/proc/self")?.uid() != 0 {
-        bail!("run this with sudo: sudo /usr/local/bin/argus-agent configure");
+        bail!("run this with sudo: sudo /usr/local/bin/briareos-agent configure");
     }
     let old = Config::load(path)?;
     let docker = Docker::default();
@@ -66,13 +66,13 @@ pub async fn run(path: &Path, wud_path: &Path) -> Result<()> {
     if old.apps.is_empty() && !new.apps.is_empty() {
         if Path::new(GNOME).exists() {
             println!(
-                "\nGNOME needs its Argus extension for the apps. Log out and back in once, then run this without sudo:\n  \
-                 gnome-extensions enable argus@fattykidd.github.io"
+                "\nGNOME needs its Briareos extension for the apps. Log out and back in once, then run this without sudo:\n  \
+                 gnome-extensions enable briareos@fattykidd.github.io"
             );
         }
         if Path::new(CINNAMON).exists() {
             println!(
-                "\nCinnamon needs its Argus extension for the apps. Turn it on in System Settings > Extensions > Argus."
+                "\nCinnamon needs its Briareos extension for the apps. Turn it on in System Settings > Extensions > Briareos."
             );
         }
     }
@@ -528,12 +528,12 @@ fn summary(config: &Config) -> String {
 fn restart(config: &Config, old: &Config) -> Result<()> {
     restart_apps(config, old)?;
     if config.containers.is_empty() {
-        systemctl(&["disable", "--now", "argus-containers"])?;
+        systemctl(&["disable", "--now", "briareos-containers"])?;
     } else {
-        systemctl(&["enable", "argus-containers"])?;
-        systemctl(&["restart", "argus-containers"])?;
+        systemctl(&["enable", "briareos-containers"])?;
+        systemctl(&["restart", "briareos-containers"])?;
     }
-    systemctl(&["restart", "argus-agent"])
+    systemctl(&["restart", "briareos-agent"])
 }
 
 /// The apps helper belongs to a person, so their own systemd runs it.
@@ -547,7 +547,8 @@ fn restart_apps(config: &Config, old: &Config) -> Result<()> {
         return Ok(());
     };
     // Theirs to write in, and in the agent's group, so the agent can reach what's in it.
-    let folder = format!("# Made by: argus-agent configure\nd /run/argus-apps 2750 {name} argus -\n");
+    let folder =
+        format!("# Made by: briareos-agent configure\nd /run/briareos-apps 2750 {name} briareos -\n");
     std::fs::write(APPS_FOLDER, folder)?;
     run_quietly("systemd-tmpfiles", &["--create", APPS_FOLDER])?;
     systemctl(&["--user", &theirs(name), "daemon-reload"])?;

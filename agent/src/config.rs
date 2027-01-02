@@ -1,4 +1,4 @@
-//! The settings in /etc/argus/agent.toml. `argus-agent configure` writes them.
+//! The settings in /etc/briareos/agent.toml. `briareos-agent configure` writes them.
 
 use std::fmt::Write as _;
 use std::net::{IpAddr, SocketAddr};
@@ -70,9 +70,9 @@ impl Config {
 
     fn to_toml(&self) -> Result<String> {
         let mut text = format!(
-            "# Settings for the Argus agent. The easy way to change them:\n\
-             #   sudo /usr/local/bin/argus-agent configure\n\
-             # After a change by hand: sudo systemctl restart argus-agent argus-containers\n\
+            "# Settings for the Briareos agent. The easy way to change them:\n\
+             #   sudo /usr/local/bin/briareos-agent configure\n\
+             # After a change by hand: sudo systemctl restart briareos-agent briareos-containers\n\
              \n\
              # The address and port to listen on.\n\
              listen = {}\n\
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn saves_and_keeps_the_old_settings() {
-        let path = std::env::temp_dir().join(format!("argus-config-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("briareos-config-{}.toml", std::process::id()));
         std::fs::write(&path, include_str!("../packaging/agent.toml")).unwrap();
         let mut config = Config::load(&path).unwrap();
         config.allowed.push([192, 168, 50, 20].into());

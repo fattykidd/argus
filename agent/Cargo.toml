@@ -1,5 +1,5 @@
 [package]
-name = "argus-agent"
+name = "briareos-agent"
 description = "Lets a Remote check on and control a Linux PC, safely"
 version.workspace = true
 edition.workspace = true

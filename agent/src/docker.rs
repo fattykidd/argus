@@ -201,7 +201,7 @@ pub mod tests {
                     StatusCode::NO_CONTENT
                 }),
             );
-        let socket = std::env::temp_dir().join(format!("argus-docker-{name}-{}.sock", std::process::id()));
+        let socket = std::env::temp_dir().join(format!("briareos-docker-{name}-{}.sock", std::process::id()));
         std::fs::remove_file(&socket).ok();
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await });

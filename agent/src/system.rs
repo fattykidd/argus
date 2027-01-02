@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn finds_only_the_wired_port_in_use() {
-        let network = std::env::temp_dir().join(format!("argus-net-{}", std::process::id()));
+        let network = std::env::temp_dir().join(format!("briareos-net-{}", std::process::id()));
         for (port, is_real, is_wireless, state) in [
             ("enp9s0", true, false, "up"),
             ("enp10s0", true, false, "down"),

@@ -4,10 +4,10 @@
 //! containers jellyfin (everything) and one more. The test restarts and updates jellyfin, so use
 //! a pretend Docker and WUD, where a check finds an update for jellyfin:
 //!
-//!   ARGUS_TOKEN=... ARGUS_FINGERPRINT=... cargo test -p argus-driver -- --ignored
+//!   BRIAREOS_TOKEN=... BRIAREOS_FINGERPRINT=... cargo test -p briareos-driver -- --ignored
 
-use argus_driver::config::Pc;
-use argus_driver::setup::PcSetup;
+use briareos_driver::config::Pc;
+use briareos_driver::setup::PcSetup;
 use serde_json::{Value, json};
 use ucr_integration::config::{ConfigStore, DeviceStore};
 use ucr_integration::setup::{DeviceSetup, DeviceSetupFlow, InputValues, SetupScript};
@@ -18,7 +18,7 @@ const ADDRESS: &str = "127.0.0.1";
 
 fn details() -> (String, String) {
     let read = |name| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
-    (read("ARGUS_TOKEN"), read("ARGUS_FINGERPRINT"))
+    (read("BRIAREOS_TOKEN"), read("BRIAREOS_FINGERPRINT"))
 }
 
 fn page(token: &str, fingerprint: &str) -> [(&'static str, String); 3] {
@@ -30,7 +30,7 @@ fn page(token: &str, fingerprint: &str) -> [(&'static str, String); 3] {
 }
 
 async fn empty_store() -> DeviceStore<Pc> {
-    let file = std::env::temp_dir().join(format!("argus-empty-{}.json", std::process::id()));
+    let file = std::env::temp_dir().join(format!("briareos-empty-{}.json", std::process::id()));
     DeviceStore::with(ConfigStore::at(file)).await.unwrap()
 }
 
@@ -89,7 +89,7 @@ async fn the_setup_changes_a_stored_pc() {
         "fingerprint": fingerprint, "mac_addresses": [],
     });
     let pc: Pc = serde_json::from_value(old).unwrap();
-    let file = std::env::temp_dir().join(format!("argus-setup-{}.json", std::process::id()));
+    let file = std::env::temp_dir().join(format!("briareos-setup-{}.json", std::process::id()));
     let pcs = DeviceStore::with(ConfigStore::at(&file)).await.unwrap();
     pcs.add_or_update(pc).await.unwrap();
 
@@ -105,7 +105,7 @@ async fn the_setup_changes_a_stored_pc() {
         .await
         .unwrap();
     let address = integration.local_addr();
-    tokio::spawn(argus_driver::follow(integration.handle(), pcs.clone()));
+    tokio::spawn(briareos_driver::follow(integration.handle(), pcs.clone()));
     tokio::spawn(integration.run_until(std::future::pending()));
     pcs.settled().await;
 
@@ -173,7 +173,7 @@ async fn a_remote_controls_a_pc() {
     let mut pc = pair().await;
     "test-pc".clone_into(&mut pc.id);
 
-    let file = std::env::temp_dir().join(format!("argus-pcs-{}.json", std::process::id()));
+    let file = std::env::temp_dir().join(format!("briareos-pcs-{}.json", std::process::id()));
     let pcs = DeviceStore::with(ConfigStore::at(&file)).await.unwrap();
     pcs.add_or_update(pc).await.unwrap();
 
@@ -187,7 +187,7 @@ async fn a_remote_controls_a_pc() {
         .await
         .unwrap();
     let address = integration.local_addr();
-    tokio::spawn(argus_driver::follow(integration.handle(), pcs.clone()));
+    tokio::spawn(briareos_driver::follow(integration.handle(), pcs.clone()));
     tokio::spawn(integration.run_until(std::future::pending()));
     pcs.settled().await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -292,7 +292,7 @@ async fn a_remote_opens_an_app() {
         "apps": [{ "id": calculator, "name": "Calculator", "is_shown": true }],
         "can_press": true, "can_type": true,
     });
-    let file = std::env::temp_dir().join(format!("argus-apps-{}.json", std::process::id()));
+    let file = std::env::temp_dir().join(format!("briareos-apps-{}.json", std::process::id()));
     let pcs = DeviceStore::with(ConfigStore::at(&file)).await.unwrap();
     pcs.add_or_update(serde_json::from_value::<Pc>(pc).unwrap())
         .await
@@ -307,7 +307,7 @@ async fn a_remote_opens_an_app() {
         .await
         .unwrap();
     let address = integration.local_addr();
-    tokio::spawn(argus_driver::follow(integration.handle(), pcs.clone()));
+    tokio::spawn(briareos_driver::follow(integration.handle(), pcs.clone()));
     tokio::spawn(integration.run_until(std::future::pending()));
     pcs.settled().await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
