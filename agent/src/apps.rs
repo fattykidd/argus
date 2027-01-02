@@ -6,6 +6,8 @@
 //! agent can reach it.
 
 use std::collections::BTreeMap;
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -393,6 +395,9 @@ pub async fn serve(socket: &Path, rules: Rules, shell: Shell) -> Result<()> {
         std::fs::remove_file(socket)?;
     }
     let listener = UnixListener::bind(socket).with_context(|| format!("can't open {}", socket.display()))?;
+    // Lets the agent in, through the group of the folder, and nobody else. Not with a umask,
+    // because the apps would get that too, and then can't open the folders they make.
+    std::fs::set_permissions(socket, Permissions::from_mode(0o660))?;
     let app = Router::new()
         .route("/apps", get(running))
         .route("/apps/{id}/open", post(open))
@@ -730,6 +735,8 @@ pub mod tests {
     #[tokio::test]
     async fn opens_only_what_is_allowed() {
         let (socket, done) = start("open").await;
+        let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o660, "only for this person and the agent");
         let is_open = |desktop: &Desktop| desktop.apps.iter().map(|app| app.is_open).collect::<Vec<_>>();
         let before = ask_list(&socket, &allowed()).await;
         assert!(before.is_ready && before.front.is_none());
