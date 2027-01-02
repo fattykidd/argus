@@ -4,7 +4,7 @@
   "name": {
     "en": "Briareos"
   },
-  "icon": "uc:integration",
+  "icon": "custom:briareos.jpg",
   "description": {
     "en": "Check on your Linux PCs, wake them, turn them off, and control their apps, mouse and containers."
   },

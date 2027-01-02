@@ -17,6 +17,7 @@ rm -rf "$folder"
 mkdir -p "$folder/bin"
 cp "target/$target/release/briareos-driver" "$folder/bin/driver"
 sed "s/\"version\": \"\"/\"version\": \"$version\"/" driver/driver.json > "$folder/driver.json"
+cp driver/briareos.jpg "$folder/"
 
 archive=target/dist/briareos-$version-aarch64.tar.gz
 tar -czf "$archive" -C "$folder" .

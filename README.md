@@ -1,9 +1,9 @@
+![Briareos: monitor and control Linux PCs](docs/images/banner.jpg)
+
 # Briareos
 
-Check on and control Linux PCs from an Unfolded Circle Remote.
-
-Briareos was a giant of Greek myth with fifty heads and a hundred hands, which is about what it takes to look after every
-PC in the house at once.
+We'd like to introduce you to Briareos. With his hundred hands and fifty heads, he can monitor and control your Linux PCs
+from an Unfolded Circle Remote.
 
 - **Agent** (`agent/`): runs on each PC and answers the Remote.
 - **Extensions** (`desktop/`): bring apps to the front on GNOME and Cinnamon, which let nobody else do that.
@@ -62,20 +62,10 @@ Everything except the status is off until you allow it, with `sudo /usr/local/bi
 
 Don't make the agent reachable from the internet.
 
-## Install the agent
+## Install
 
-Needs [Rust](https://rustup.rs) and a C compiler (`sudo apt install build-essential`).
-
-```bash
-cargo test
-cargo build --release
-sudo agent/packaging/install.sh
-```
-
-The first install asks what your Remote may do, then shows the token and the fingerprint. Copy them: the token isn't
-shown again. For a new one, run `sudo -u briareos /usr/local/bin/briareos-agent setup` and restart the service.
-
-For a PC without Rust, `agent/package.sh` makes an archive. Copy it there, unpack it, and run its `install.sh` with sudo.
+**[Set up Briareos](docs/setup.md)** walks you through it, from the download to the first page on your Remote. The packages are in
+the [releases](https://github.com/fattykidd/uc-intg-briareos/releases/latest), so there is nothing to build.
 
 To change what the Remote may do, at any time:
 
@@ -85,16 +75,20 @@ sudo /usr/local/bin/briareos-agent configure
 
 It saves the answers in `/etc/briareos/agent.toml`, and keeps the old ones in `agent.toml.bak`.
 
-## Install the driver
+### Build it yourself
 
-Needs [uv](https://docs.astral.sh/uv/), and once `rustup target add aarch64-unknown-linux-musl`.
+The agent needs [Rust](https://rustup.rs) and a C compiler (`sudo apt install build-essential`):
 
 ```bash
-driver/package.sh
+cargo test
+cargo build --release
+sudo agent/packaging/install.sh
 ```
 
-Upload the archive it makes in the Remote's web configurator: **Integrations**, **Add new**, **Install custom**. Then start
-the setup, and enter the PC's address, token and fingerprint.
+`agent/package.sh` makes the archive for other PCs, and `driver/package.sh` the one for the Remote. Both need
+[uv](https://docs.astral.sh/uv/), and the driver needs `rustup target add aarch64-unknown-linux-musl` once.
+
+## Use
 
 Put the **status** on the same page as the buttons. That's where it says "Press again to restart", and which PC.
 
@@ -206,6 +200,8 @@ The trackpad follows two others: [PC Trackpad](https://github.com/andysub/Unfold
 one over the network in uc-intg-htpc by Meir Miyara.
 The idea for Briareos comes from [uc-intg-htpc](https://github.com/mase1981/uc-intg-htpc) by Meir Miyara (mase1981).
 The driver is built with Unfolded Circle's [Rust SDK](https://github.com/unfoldedcircle/integration-rust-sdk).
+
+The banner and the icon are concept art by fattykidd, made with the help of Google's AI.
 
 KDE's input interface is described in `agent/src/kde/fake-input.xml`, by Martin Gräßlin and the KDE project
 (LGPL-2.1-or-later).

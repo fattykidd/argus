@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "briareos-agent"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "briareos-driver"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "reqwest",
  "rustls",

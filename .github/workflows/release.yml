@@ -1,0 +1,48 @@
+# Builds the packages when a version is tagged, such as v1.0.0, and puts them in a draft release.
+# Nobody sees it until you publish it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  packages:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the tag with the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version"
+            exit 1
+          fi
+      - name: Install Rust and uv
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-gnu
+          pipx install uv==0.11.32
+      - run: agent/package.sh
+      - run: driver/package.sh
+      - name: Write down the checksums
+        working-directory: target/dist
+        run: sha256sum ./*.tar.gz | tee SHA256SUMS
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes \
+              --title "Briareos ${GITHUB_REF_NAME#v}" target/dist/*.tar.gz target/dist/SHA256SUMS
